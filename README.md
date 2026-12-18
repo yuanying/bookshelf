@@ -29,7 +29,7 @@ make build
 
 `cmd/bookshelf` のハンドラと同じ検索・詳細取得を Go から `catalog.Index.Search` と `GetItem` で呼び出せます。
 
-- `GET /api/search` は `items` と、続きがあれば `next_cursor` を返します。各項目には `id`、`collection`、`title`、`authors`、`date`、`rating`、`files` が入ります。ファイルの `path` は本棚ルートからの相対パスです。
+- `GET /api/search` は `items` と、続きがあれば `next_cursor` を返します。各項目には `id`、`collection`、`title`、`authors`、`date`、`rating`、`files` が入り、タグがあれば `tags` も返します。ファイルの `path` は本棚ルートからの相対パスです。
 - `GET /api/items/{id}` は、あらすじ、タグ、目次などを含む詳細を返します。該当項目がなければ `404` です。
 - `POST /api/scan` は差分を取り込み、collection ごとの `counts`、追加と更新の合計 `updated`、削除件数 `removed` を返します。走査中なら `409` です。
 
@@ -44,6 +44,14 @@ make build
 | `min_rating` | 評価の下限。0 でも未評価は除きます。 |
 | `sort` | 関連度順 `relevance` が既定。新しい順は `date`、高評価順は `rating` です。 |
 | `limit`、`cursor` | 1 ページ 1〜100 件、既定は 20 件。次のページでは同じ条件で `next_cursor` を `cursor` に渡します。 |
+
+## ダウンロード
+
+- `GET /api/items/{id}/download?format=epub` は原本をそのまま返します。`files` にある形式（`epub`、`mobi`、`pdf`、`zip`）を指定します。指定の形式がなければ `404` です。途中から再開するには `Range` を使います。
+- `GET /api/bundle.epub?collection=yukkuri&sort=rating&limit=100` は評価上位 100 件の SS を一冊の縦書き EPUB にまとめます。`collection=yukkuri` は必須です。語、著者、日付、最低評価、並び順は目録と同じです。
+- `limit` の代わりに `rank_from=101&rank_to=200` を指定すると、絞り込み後の 101 位から 200 位までを含めます。`cursor` は使えません。件数も順位も省略すると全件を対象にします。
+
+一冊の上限は 500 件です。501 件以上を指定した場合や、全件取得で 500 件を超える場合は `400`、該当なしは `404` を返します。手元に本文のない SS は章に「本文未取得」と表示します。
 
 ## 本文の JSON API
 

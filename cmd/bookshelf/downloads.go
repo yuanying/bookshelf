@@ -12,6 +12,9 @@ import (
 )
 
 func registerDownloads(mux *http.ServeMux, idx *catalog.Index) {
+	mux.HandleFunc("GET /api/bundle.epub", func(w http.ResponseWriter, r *http.Request) {
+		serveBundle(w, r, idx)
+	})
 	mux.HandleFunc("GET /api/items/{id}/download", func(w http.ResponseWriter, r *http.Request) {
 		item, err := idx.GetItem(r.Context(), model.ItemID(r.PathValue("id")))
 		if err != nil {
