@@ -75,46 +75,47 @@ func readXML(book *zip.Reader, name string, target any) error {
 	return dec.Decode(target)
 }
 
-func (s *scan) epub(item *model.Item) error {
-	f, err := s.fs.Open(item.Files[0].Path)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = f.Close() }()
+type EPUB struct {
+	*zip.Reader
+	Spine []Chapter
+	pkg   opf
+	cover string
+}
+
+type Chapter struct {
+	Path  string
+	Title string
+	id    string
+}
+
+// ReadEPUB resolves the spine and its optional navigation titles. Keep f open while reading.
+func ReadEPUB(f fs.File) (*EPUB, error) {
 	info, err := f.Stat()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	reader, ok := f.(io.ReaderAt)
 	if !ok {
-		return errors.New("EPUB must support random access")
+		return nil, errors.New("EPUB must support random access")
 	}
 	book, err := zip.NewReader(reader, info.Size())
 	if err != nil {
-		return err
+		return nil, err
 	}
+	epub := &EPUB{Reader: book}
 	var container struct {
 		Root struct {
 			Path string `xml:"full-path,attr"`
 		} `xml:"rootfiles>rootfile"`
 	}
 	if err := readXML(book, "META-INF/container.xml", &container); err != nil {
-		return err
+		return nil, err
 	}
 	name := container.Root.Path
-	var pkg opf
-	if err := readXML(book, name, &pkg); err != nil {
-		return err
+	pkg := &epub.pkg
+	if err := readXML(book, name, pkg); err != nil {
+		return nil, err
 	}
-	item.Title = cmp.Or(strings.TrimSpace(pkg.Title), item.Title)
-	if len(pkg.Authors) > 0 {
-		item.Authors = pkg.Authors
-	}
-	item.Publisher = pkg.Publisher
-	item.Date = publicationDate(pkg.Date)
-	item.Identifiers = pkg.Identifiers
-	item.Synopsis = pkg.Description
-	item.Tags = pkg.Subjects
 	var coverID, nav string
 	for _, meta := range pkg.Meta {
 		if meta.Name == "cover" {
@@ -127,7 +128,7 @@ func (s *scan) epub(item *model.Item) error {
 		paths[entry.ID] = file
 		properties := strings.Fields(entry.Properties)
 		if slices.Contains(properties, "cover-image") || entry.ID == coverID {
-			item.Cover = file
+			epub.cover = file
 		}
 		if slices.Contains(properties, "nav") {
 			nav = file
@@ -147,8 +148,35 @@ func (s *scan) epub(item *model.Item) error {
 	}
 	for _, ref := range pkg.Spine.Items {
 		if file := paths[ref.ID]; file != "" {
-			item.Parts = append(item.Parts, model.Part{ID: file, Title: cmp.Or(labels[file], ref.ID)})
+			epub.Spine = append(epub.Spine, Chapter{Path: file, Title: labels[file], id: ref.ID})
 		}
+	}
+	return epub, nil
+}
+
+func (s *scan) epub(item *model.Item) error {
+	f, err := s.fs.Open(item.Files[0].Path)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = f.Close() }()
+	book, err := ReadEPUB(f)
+	if err != nil {
+		return err
+	}
+	pkg := &book.pkg
+	item.Title = cmp.Or(strings.TrimSpace(pkg.Title), item.Title)
+	if len(pkg.Authors) > 0 {
+		item.Authors = pkg.Authors
+	}
+	item.Publisher = pkg.Publisher
+	item.Date = publicationDate(pkg.Date)
+	item.Identifiers = pkg.Identifiers
+	item.Synopsis = pkg.Description
+	item.Tags = pkg.Subjects
+	item.Cover = book.cover
+	for _, chapter := range book.Spine {
+		item.Parts = append(item.Parts, model.Part{ID: chapter.Path, Title: cmp.Or(chapter.Title, chapter.id)})
 	}
 	return nil
 }

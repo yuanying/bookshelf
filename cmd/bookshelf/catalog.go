@@ -12,6 +12,7 @@ import (
 	"github.com/yuanying/bookshelf/internal/catalog"
 	"github.com/yuanying/bookshelf/internal/model"
 	"github.com/yuanying/bookshelf/internal/reviews"
+	"github.com/yuanying/bookshelf/internal/text"
 )
 
 func registerCatalog(mux *http.ServeMux, idx *catalog.Index) {
@@ -65,6 +66,12 @@ func respond(w http.ResponseWriter, value any, err error) {
 		writeJSON(w, http.StatusOK, value)
 	case errors.Is(err, catalog.ErrInvalidSearch):
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid search"})
+	case errors.Is(err, text.ErrInvalidCursor):
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": text.ErrInvalidCursor.Error()})
+	case errors.Is(err, catalog.ErrTooManyStories):
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": catalog.ErrTooManyStories.Error()})
+	case errors.Is(err, text.ErrUnsupported):
+		writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": text.ErrUnsupported.Error()})
 	case errors.Is(err, reviews.ErrInvalidBody):
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid review body"})
 	case errors.Is(err, reviews.ErrNoWriter):

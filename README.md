@@ -45,6 +45,13 @@ make build
 | `sort` | 関連度順 `relevance` が既定。新しい順は `date`、高評価順は `rating` です。 |
 | `limit`、`cursor` | 1 ページ 1〜100 件、既定は 20 件。次のページでは同じ条件で `next_cursor` を `cursor` に渡します。 |
 
+## 本文の JSON API
+
+- `GET /api/items/{id}/text` は EPUB、narou、yukkuri の本文を返します。PDF とコミック ZIP は `422` です。原本や本文が見つからない場合は `404` です。
+- `GET /api/text?collection=yukkuri&sort=rating&limit=10` は評価上位 10 件の SS を順につなぎます。検索条件は目録と同じですが、対象は yukkuri のみです。`limit` は 1〜500 件です。省略時は全件を対象とし、500 件を超える場合は `400` を返します。
+
+どちらも `text` に UTF-8 の平文を最大 1 MiB 返します。続きがあれば `next_cursor` が入ります。同じ URL に `cursor` として渡し、各ページの `text` を改行を足さずにつないでください。本文や検索結果が変わってカーソルが無効になった場合は `400` です。先頭から取り直してください。
+
 ## 感想の JSON API
 
 - `GET /api/items/{id}/reviews` はその項目への全員の感想を返します。

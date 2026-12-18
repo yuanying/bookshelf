@@ -108,6 +108,7 @@ func newHandler(idx *catalog.Index, store *reviews.Store, protect func(http.Hand
 	} else {
 		api := http.NewServeMux()
 		registerCatalog(api, idx)
+		registerText(api, idx)
 		registerReviews(api, store)
 		mux.Handle("/api/", protect(api))
 	}

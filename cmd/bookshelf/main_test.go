@@ -28,6 +28,7 @@ func TestAPIIsClosedWithoutWebAuthentication(t *testing.T) {
 	h := newHandler(nil, nil, protect)
 	for _, endpoint := range []struct{ method, path string }{
 		{"GET", "/api/search"}, {"GET", "/api/items/id"}, {"POST", "/api/scan"},
+		{"GET", "/api/items/id/text"}, {"GET", "/api/text?collection=yukkuri"},
 		{"GET", "/api/items/id/reviews"}, {"GET", "/api/writers/alice/reviews"},
 		{"PUT", "/api/items/id/review"}, {"DELETE", "/api/items/id/review"},
 	} {
