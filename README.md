@@ -61,6 +61,26 @@ make build
 
 一覧はログイン中の `current_writer_id` と更新の新しい順の `reviews` 配列を返します。各感想は `item_id`、`writer_id`、`body`、`updated_at` を持ちます。一覧にはさらに `item_missing` が付きます。索引から消えた項目の感想は `item_missing: true` で残り、同じパスに置いた別の本には引き継ぎません。
 
+## 書斎の MCP
+
+Web とは別のポートで Streamable HTTP の `/mcp` を提供します。既定では無効です。Kubernetes 内で次の値を設定してください。フラグは環境変数より優先します。
+
+| 環境変数 | フラグ | 設定例 |
+| --- | --- | --- |
+| `BOOKSHELF_MCP_LISTEN` | `-mcp-listen` | `:8081` |
+| `BOOKSHELF_MCP_AUDIENCE` | `-mcp-audience` | `bookshelf` |
+| `BOOKSHELF_MCP_SUBJECT` | `-mcp-subject` | `system:serviceaccount:natsumi:mcp-relay` |
+
+本棚の ServiceAccount にクラスタ全体で `authentication.k8s.io` の `tokenreviews` を `create` する権限を付けます。本棚は Pod にマウントされた CA と ServiceAccount トークンで Kubernetes API に接続します。すべての要求で中継の Bearer トークンを TokenReview にかけ、認証済みの audience と主体が設定に一致しなければ `401` を返します。
+
+[mcp-relay の内部サービス](https://github.com/yuanying/mcp-relay/blob/v0.1.4/README.md#内部サービス本棚) に本棚を登録し、中継に本棚専用の audience のトークンを投影します。MCP のポートは内部 Service だけに公開し、Web の Ingress には載せません。本棚の待ち受けは HTTP です。トークンと本文を守るため、TLS 終端などで通信経路を保護してから接続してください。
+
+初期化と一覧取得には中継の認証だけが必要です。道具を使うときは [ADR-0005](docs/adr/0005-serve-mcp-in-study.md) に従い、`Kutara-Room: study` と `Kutara-Resident` の住人 ID も確認します。
+
+- `search` は目録と同じ検索条件で本を探します。`get_item` は検索結果の `id` から詳細を返します。
+- `get_text` は `id` または yukkuri の検索条件を受け取ります。`next_cursor` がなくなるまで同じ条件で `cursor` に続きを指定し、各ページの `text` を順につなぎます。
+- `list_reviews` は `item_id` または `writer_id` で感想を一覧します。`write_review` は `item_id` と `body` で自分の感想を保存し、`delete_review` は `item_id` で自分の感想だけを削除します。
+
 ## 開発とリリース
 
 - `make help` で開発コマンドを表示します。`make test lint` で Go のテストと静的検査、TypeScript の型チェックを実行します。
