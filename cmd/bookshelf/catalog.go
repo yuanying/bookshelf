@@ -11,10 +11,10 @@ import (
 
 	"github.com/yuanying/bookshelf/internal/catalog"
 	"github.com/yuanying/bookshelf/internal/model"
+	"github.com/yuanying/bookshelf/internal/reviews"
 )
 
-func catalogAPI(idx *catalog.Index) http.Handler {
-	mux := http.NewServeMux()
+func registerCatalog(mux *http.ServeMux, idx *catalog.Index) {
 	mux.HandleFunc("GET /api/search", func(w http.ResponseWriter, r *http.Request) {
 		p, err := searchParams(r.URL.RawQuery)
 		if err != nil {
@@ -32,7 +32,6 @@ func catalogAPI(idx *catalog.Index) http.Handler {
 		stats, err := idx.Scan(r.Context())
 		respond(w, stats, err)
 	})
-	return mux
 }
 
 func searchParams(raw string) (catalog.SearchParams, error) {
@@ -66,13 +65,17 @@ func respond(w http.ResponseWriter, value any, err error) {
 		writeJSON(w, http.StatusOK, value)
 	case errors.Is(err, catalog.ErrInvalidSearch):
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid search"})
+	case errors.Is(err, reviews.ErrInvalidBody):
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid review body"})
+	case errors.Is(err, reviews.ErrNoWriter):
+		unauthorized(w, nil)
 	case errors.Is(err, catalog.ErrScanning):
 		writeJSON(w, http.StatusConflict, map[string]string{"error": "scan in progress"})
 	case errors.Is(err, fs.ErrNotExist):
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
 	default:
-		log.Printf("catalog: %v", err)
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "catalog error"})
+		log.Printf("api: %v", err)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
 	}
 }
 

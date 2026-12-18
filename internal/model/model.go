@@ -60,8 +60,8 @@ type Item struct {
 
 // Review is unique per item and writer. UpdatedAt records the latest write.
 type Review struct {
-	ItemID    ItemID
-	WriterID  WriterID
-	Body      string
-	UpdatedAt time.Time
+	ItemID    ItemID    `json:"item_id"`
+	WriterID  WriterID  `json:"writer_id"`
+	Body      string    `json:"body"`
+	UpdatedAt time.Time `json:"updated_at"`
 }
