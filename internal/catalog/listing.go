@@ -11,6 +11,17 @@ import (
 // Shared listings can describe thousands of items. Keep the parsed rows apart
 // from per-item metadata, which can change without touching the listing.
 func listing[T any](s *scan, name string, parse func([]byte) (T, error)) (T, error) {
+	return cachedFile(s, name, func() (T, error) {
+		data, err := fs.ReadFile(s.fs, name)
+		if err != nil {
+			var zero T
+			return zero, err
+		}
+		return parse(data)
+	})
+}
+
+func cachedFile[T any](s *scan, name string, read func() (T, error)) (T, error) {
 	var result T
 	info, err := fs.Stat(s.fs, name)
 	if err != nil {
@@ -26,13 +37,9 @@ func listing[T any](s *scan, name string, parse func([]byte) (T, error)) (T, err
 	if !errors.Is(err, sql.ErrNoRows) {
 		return result, err
 	}
-	data, err := fs.ReadFile(s.fs, name)
+	result, err = read()
 	if err != nil {
-		return result, err
-	}
-	result, err = parse(data)
-	if err != nil {
-		return result, fmt.Errorf("parse %s: %w", name, err)
+		return result, fmt.Errorf("read %s: %w", name, err)
 	}
 	encoded, err := json.Marshal(result)
 	if err != nil {

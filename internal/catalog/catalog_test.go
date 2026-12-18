@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/yuanying/bookshelf/internal/catalog"
 	"github.com/yuanying/bookshelf/internal/model"
@@ -51,7 +52,7 @@ func TestScanOnlyIndexesBookFormatsInTheirCollections(t *testing.T) {
 	}
 }
 
-func TestScanKeepsIdentityAcrossUpdatesAndRemovesMissingBooks(t *testing.T) {
+func TestScanKeepsIdentityAfterTouchAndRemovesMissingBooks(t *testing.T) {
 	root := t.TempDir()
 	put(t, root, "tech/[A] Code.pdf", "v1")
 	c := open(t, root)
@@ -67,7 +68,10 @@ func TestScanKeepsIdentityAcrossUpdatesAndRemovesMissingBooks(t *testing.T) {
 	if err != nil || stats.Updated != 0 {
 		t.Fatalf("unchanged %+v: %v", stats, err)
 	}
-	put(t, root, "tech/[A] Code.pdf", "replacement")
+	changed := time.Unix(123456789, 0)
+	if err := os.Chtimes(filepath.Join(root, "tech/[A] Code.pdf"), changed, changed); err != nil {
+		t.Fatal(err)
+	}
 	stats, err = c.Scan(t.Context())
 	if err != nil || stats.Updated != 1 {
 		t.Fatalf("updated %+v: %v", stats, err)
@@ -84,6 +88,28 @@ func TestScanKeepsIdentityAcrossUpdatesAndRemovesMissingBooks(t *testing.T) {
 	}
 	if _, err := c.GetItem(t.Context(), id); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("removed item: %v", err)
+	}
+}
+
+func TestDifferentContentAtSamePathDoesNotInheritReviews(t *testing.T) {
+	root := t.TempDir()
+	put(t, root, "tech/book.pdf", "first")
+	c := open(t, root)
+	if _, err := c.Scan(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	page, err := c.Search(t.Context(), catalog.SearchParams{})
+	if err != nil || len(page.Items) != 1 {
+		t.Fatalf("before: %+v %v", page, err)
+	}
+	id := page.Items[0].ID
+	put(t, root, "tech/book.pdf", "replacement")
+	if _, err := c.Scan(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	page, err = c.Search(t.Context(), catalog.SearchParams{})
+	if err != nil || len(page.Items) != 1 || page.Items[0].ID == id {
+		t.Fatalf("replacement: %+v %v", page, err)
 	}
 }
 

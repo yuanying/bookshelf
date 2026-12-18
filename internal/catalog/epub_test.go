@@ -3,6 +3,8 @@ package catalog_test
 import (
 	"archive/zip"
 	"bytes"
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 
@@ -10,7 +12,8 @@ import (
 	"github.com/yuanying/bookshelf/internal/model"
 )
 
-func TestNestedEPUBUsesOPFAndSpineRatherThanFileOrder(t *testing.T) {
+func sampleEPUB(t *testing.T) string {
+	t.Helper()
 	var book bytes.Buffer
 	z := zip.NewWriter(&book)
 	for name, content := range map[string]string{
@@ -36,8 +39,42 @@ func TestNestedEPUBUsesOPFAndSpineRatherThanFileOrder(t *testing.T) {
 	if err := z.Close(); err != nil {
 		t.Fatal(err)
 	}
+	return book.String()
+}
+
+func TestMovedAndRenamedKindleBookRetainsIDAfterRebuild(t *testing.T) {
 	root := t.TempDir()
-	put(t, root, "kindle/x/one.epub", book.String())
+	put(t, root, "kindle/one.epub", sampleEPUB(t))
+	c := open(t, root)
+	if _, err := c.Scan(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	page, err := c.Search(t.Context(), catalog.SearchParams{})
+	if err != nil || len(page.Items) != 1 {
+		t.Fatalf("before: %+v %v", page, err)
+	}
+	id := page.Items[0].ID
+	if err := os.Mkdir(filepath.Join(root, "kindle/shelf"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	const moved = "kindle/shelf/renamed.epub"
+	if err := os.Rename(filepath.Join(root, "kindle/one.epub"), filepath.Join(root, moved)); err != nil {
+		t.Fatal(err)
+	}
+	for _, idx := range []*catalog.Index{c, open(t, root)} {
+		if _, err := idx.Scan(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		item, err := idx.GetItem(t.Context(), id)
+		if err != nil || len(item.Files) != 1 || item.Files[0].Path != moved {
+			t.Fatalf("moved: %+v %v", item, err)
+		}
+	}
+}
+
+func TestNestedEPUBUsesOPFAndSpineRatherThanFileOrder(t *testing.T) {
+	root := t.TempDir()
+	put(t, root, "kindle/x/one.epub", sampleEPUB(t))
 	put(t, root, "kindle/x/one.mobi", "")
 	c := open(t, root)
 	if _, err := c.Scan(t.Context()); err != nil {
@@ -63,7 +100,7 @@ func TestFailedReadKeepsLastCompleteIndex(t *testing.T) {
 	if _, err := c.Scan(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	put(t, root, "tech/two.pdf", "")
+	put(t, root, "tech/two.pdf", "second")
 	put(t, root, "tech/unfinished.epub", "partial")
 	if _, err := c.Scan(t.Context()); err == nil {
 		t.Fatal("accepted partial book")

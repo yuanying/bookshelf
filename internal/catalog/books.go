@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"path"
 	"strings"
@@ -17,7 +18,8 @@ func ignored(name string) bool {
 
 func (s *scan) books(collection model.Collection) error {
 	root := string(collection)
-	return fs.WalkDir(s.fs, root, func(name string, d fs.DirEntry, err error) error {
+	books := make(map[model.ItemID]model.Item)
+	err := fs.WalkDir(s.fs, root, func(name string, d fs.DirEntry, err error) error {
 		if err != nil {
 			if name == root && errors.Is(err, fs.ErrNotExist) {
 				return nil
@@ -41,9 +43,22 @@ func (s *scan) books(collection model.Collection) error {
 		if !supported {
 			return nil
 		}
-		// File books have no universal identifier. Hash the root-relative primary
-		// path, never its mtime, mount point or list of alternate formats.
-		id := model.ItemID(fmt.Sprintf("%s:%x", collection, sha256.Sum256([]byte(name))))
+		sum, err := cachedFile(s, name, func() (string, error) {
+			f, err := s.fs.Open(name)
+			if err != nil {
+				return "", err
+			}
+			defer func() { _ = f.Close() }()
+			digest := sha256.New()
+			if _, err := io.Copy(digest, f); err != nil {
+				return "", err
+			}
+			return fmt.Sprintf("%x", digest.Sum(nil)), nil
+		})
+		if err != nil {
+			return err
+		}
+		id := model.ItemID(string(collection) + ":" + sum)
 		title := strings.TrimSuffix(d.Name(), ext)
 		item := model.Item{ID: id, Collection: collection, Title: title, Files: []model.File{{Format: format, Path: name}}}
 		if author, rest, ok := strings.Cut(strings.TrimPrefix(title, "["), "]"); strings.HasPrefix(title, "[") && ok {
@@ -57,8 +72,23 @@ func (s *scan) books(collection model.Collection) error {
 			} else if err != nil && !errors.Is(err, fs.ErrNotExist) {
 				return err
 			}
-			return s.add(item, "", s.epub)
 		}
-		return s.add(item, "", nil)
+		if len(item.Files) > len(books[id].Files) {
+			books[id] = item
+		}
+		return nil
 	})
+	if err != nil {
+		return err
+	}
+	for _, item := range books {
+		var read func(*model.Item) error
+		if item.Files[0].Format == model.FormatEPUB {
+			read = s.epub
+		}
+		if err := s.add(item, "", read); err != nil {
+			return err
+		}
+	}
+	return nil
 }
