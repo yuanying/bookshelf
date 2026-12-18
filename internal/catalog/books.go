@@ -35,7 +35,7 @@ func (s *scan) books(collection model.Collection) error {
 		}
 		ext := path.Ext(name)
 		format := model.Format(strings.ToLower(strings.TrimPrefix(ext, ".")))
-		if !(collection == model.CollectionTech && format == model.FormatPDF || collection == model.CollectionComics && format == model.FormatZIP) {
+		if format != model.FormatEPUB && !(collection == model.CollectionTech && format == model.FormatPDF || collection == model.CollectionComics && format == model.FormatZIP) {
 			return nil
 		}
 		// File books have no universal identifier. Hash the root-relative primary
@@ -46,6 +46,15 @@ func (s *scan) books(collection model.Collection) error {
 		if author, rest, ok := strings.Cut(strings.TrimPrefix(title, "["), "]"); strings.HasPrefix(title, "[") && ok {
 			item.Authors = []string{strings.TrimSpace(author)}
 			item.Title = strings.TrimSpace(rest)
+		}
+		if format == model.FormatEPUB {
+			mobi := strings.TrimSuffix(name, ext) + ".mobi"
+			if info, err := fs.Stat(s.fs, mobi); err == nil && info.Mode().IsRegular() {
+				item.Files = append(item.Files, model.File{Format: model.FormatMOBI, Path: mobi})
+			} else if err != nil && !errors.Is(err, fs.ErrNotExist) {
+				return err
+			}
+			return s.add(item, "", s.epub)
 		}
 		return s.add(item, "", nil)
 	})
