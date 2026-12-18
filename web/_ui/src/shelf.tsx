@@ -3,6 +3,29 @@ import { parse } from "valibot";
 import { collections, message, page, request, scan, useRequest, type Hit } from "./api";
 import { bundleHref } from "./bundle";
 
+const pageSizes = ["20", "50", "100"] as const;
+const views = ["grid", "list"] as const;
+
+function usePreference<T extends string>(key: string, choices: readonly [T, ...T[]]) {
+  const [value, setValue] = useState<T>(() => {
+    try {
+      const saved = localStorage.getItem(key);
+      return choices.find(choice => choice === saved) ?? choices[0];
+    } catch {
+      return choices[0];
+    }
+  });
+  function select(next: T) {
+    setValue(next);
+    try {
+      localStorage.setItem(key, next);
+    } catch {
+      // 保存を許可しないブラウザでも、この画面では切り替えられる。
+    }
+  }
+  return [value, select] as const;
+}
+
 export function searchParams(params: URLSearchParams) {
   const search = new URLSearchParams();
   for (const name of ["collection", "query", "author", "date_from", "date_to", "min_rating", "sort", "cursor"]) {
@@ -12,9 +35,14 @@ export function searchParams(params: URLSearchParams) {
   return search;
 }
 
-function collectionHref(search: URLSearchParams, collection: string) {
+export function firstPage(search: URLSearchParams) {
   const params = new URLSearchParams(search);
   params.delete("cursor");
+  return params;
+}
+
+function collectionHref(search: URLSearchParams, collection: string) {
+  const params = firstPage(search);
   if (collection) params.set("collection", collection);
   else params.delete("collection");
   if (collection !== "yukkuri") params.delete("min_rating");
@@ -76,40 +104,42 @@ function Bundle({ search }: { search: URLSearchParams }) {
 
 export function Metadata({ book }: { book: Hit }) {
   return (
-    <span className="tile-meta">
-      {book.authors?.join("、")}
+    <span className="tile-meta metadata">
+      {book.authors?.length ? <span className="authors">{book.authors.join("、")}</span> : null}
       {book.date && <time dateTime={book.date}>{new Date(book.date).toLocaleDateString("ja-JP", { timeZone: "Asia/Tokyo" })}</time>}
       {book.rating != null && <span className="badge">評価 {book.rating}</span>}
     </span>
   );
 }
 
-function Results({ search }: { search: URLSearchParams }) {
-  const result = useRequest("/api/search?" + search, page);
+function Results({ search, limit, view }: {
+  search: URLSearchParams;
+  limit: typeof pageSizes[number];
+  view: typeof views[number];
+}) {
+  const query = new URLSearchParams(search);
+  query.set("limit", limit);
+  const result = useRequest("/api/search?" + query, page);
   if (result.kind === "loading") return <p role="status">検索中…</p>;
   if (result.kind === "error") return <p role="alert">{result.message}</p>;
   const { items, next_cursor } = result.data;
-  const first = new URLSearchParams(search);
-  first.delete("cursor");
+  const first = firstPage(search);
   const next = new URLSearchParams(first);
   if (next_cursor) next.set("cursor", next_cursor);
   return (
     <>
-      <div className="grid-head">
-        <h2>検索結果</h2>
-        <span>このページに {items.length} 件</span>
-      </div>
+      <p className="notice">このページに {items.length} 件</p>
       {items.length === 0 && <p className="notice">条件に合う本がありません。</p>}
       {items.length > 0 && search.get("collection") === "yukkuri" && <Bundle search={search} />}
-      <ul className="shelf-grid" role="list">
+      <ul className={`shelf-${view}`} role="list">
         {items.map(book => (
           <li key={book.id}>
             <a className="tile" href={`/?item=${encodeURIComponent(book.id)}&${search}`}>
-              <span className="artwork art-placeholder">{book.collection}</span>
+              <span className="collection">{book.collection}</span>
               <span className="tile-info">
                 <strong>{book.title}</strong>
                 <Metadata book={book} />
-                <span className="tile-meta">{book.files?.map(file =>
+                <span className="tile-meta formats">{book.files?.map(file =>
                   <span className="badge" key={file.format}>{file.format.toUpperCase()}</span>)}</span>
               </span>
             </a>
@@ -124,7 +154,9 @@ function Results({ search }: { search: URLSearchParams }) {
   );
 }
 
-export function Shelf({ search }: { search: URLSearchParams }) {
+export function Shelf({ search, onFirstPage }: { search: URLSearchParams; onFirstPage: () => void }) {
+  const [view, setView] = usePreference("bookshelf.view", views);
+  const [limit, setLimit] = usePreference("bookshelf.limit", pageSizes);
   const [status, setStatus] = useState("");
   const [scanning, setScanning] = useState(false);
   const [revision, setRevision] = useState(0);
@@ -161,7 +193,20 @@ export function Shelf({ search }: { search: URLSearchParams }) {
         </div>
         <p role="status" className="notice">{status}</p>
         <Filters search={search} />
-        <Results key={revision} search={search} />
+        <div className="grid-head">
+          <h2>検索結果</h2>
+          <div className="view-options">
+            <button className="action" aria-pressed={view === "grid"} onClick={() => setView("grid")}>アイコン</button>
+            <button className="action" aria-pressed={view === "list"} onClick={() => setView("list")}>リスト</button>
+            <label>表示件数 <select value={limit} onChange={e => {
+              setLimit(pageSizes[e.currentTarget.selectedIndex]);
+              onFirstPage();
+            }}>
+              {pageSizes.map(size => <option value={size} key={size}>{size} 件</option>)}
+            </select></label>
+          </div>
+        </div>
+        <Results key={revision} search={search} limit={limit} view={view} />
       </section>
     </div>
   );
