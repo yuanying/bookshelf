@@ -98,6 +98,9 @@ func Open(books, filename string) (*Index, error) {
 	return idx, nil
 }
 
+// FS exposes the read-only bookshelf, confined to the catalog root.
+func (idx *Index) FS() fs.FS { return idx.root.FS() }
+
 func (idx *Index) Close() error { return errors.Join(idx.db.Close(), idx.root.Close()) }
 
 func (idx *Index) GetItem(ctx context.Context, id model.ItemID) (model.Item, error) {

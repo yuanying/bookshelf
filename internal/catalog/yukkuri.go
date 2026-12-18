@@ -60,6 +60,16 @@ func (s *scan) yukkuri() error {
 	return nil
 }
 
+// StoryDir returns the bookshelf-relative directory for a yukkuri item.
+func StoryDir(id model.ItemID) (string, error) {
+	number, ok := strings.CutPrefix(string(id), "yukkuri:")
+	no, err := strconv.ParseUint(number, 10, 32)
+	if !ok || err != nil {
+		return "", fs.ErrInvalid
+	}
+	return fmt.Sprintf("yukkuri/db/ss/%02d/%d", no/1000, no), nil
+}
+
 type summaryFile struct{ name, stamp string }
 
 // Overlap NFS lookups within one listing page. Only the scan owner writes SQLite.
@@ -72,11 +82,11 @@ func (s *scan) summaries(entries []model.Item) ([]summaryFile, error) {
 			if err := s.ctx.Err(); err != nil {
 				return err
 			}
-			no, err := strconv.Atoi(strings.TrimPrefix(string(entry.ID), "yukkuri:"))
+			dir, err := StoryDir(entry.ID)
 			if err != nil {
 				return err
 			}
-			name := fmt.Sprintf("yukkuri/db/ss/%02d/%d/summary.txt", no/1000, no)
+			name := path.Join(dir, "summary.txt")
 			stamp, err := s.fileStamp(name)
 			if errors.Is(err, fs.ErrNotExist) {
 				return nil
