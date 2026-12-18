@@ -11,7 +11,7 @@ import (
 // Shared listings can describe thousands of items. Keep the parsed rows apart
 // from per-item metadata, which can change without touching the listing.
 func listing[T any](s *scan, name string, parse func([]byte) (T, error)) (T, error) {
-	return cachedFile(s, name, func() (T, error) {
+	return cachedFile(s, name, "", func() (T, error) {
 		data, err := fs.ReadFile(s.fs, name)
 		if err != nil {
 			var zero T
@@ -21,15 +21,16 @@ func listing[T any](s *scan, name string, parse func([]byte) (T, error)) (T, err
 	})
 }
 
-func cachedFile[T any](s *scan, name string, read func() (T, error)) (T, error) {
+func cachedFile[T any](s *scan, name, prefix string, read func() (T, error)) (T, error) {
 	var result T
 	info, err := fs.Stat(s.fs, name)
 	if err != nil {
 		return result, err
 	}
 	mtime, size := info.ModTime().UnixNano(), info.Size()
+	key := prefix + name
 	var cached []byte
-	err = s.tx.QueryRowContext(s.ctx, "SELECT entries FROM listings WHERE path=? AND mtime=? AND size=?", name, mtime, size).Scan(&cached)
+	err = s.tx.QueryRowContext(s.ctx, "SELECT entries FROM listings WHERE path=? AND mtime=? AND size=?", key, mtime, size).Scan(&cached)
 	if err == nil {
 		err = json.Unmarshal(cached, &result)
 		return result, err
@@ -45,6 +46,6 @@ func cachedFile[T any](s *scan, name string, read func() (T, error)) (T, error) 
 	if err != nil {
 		return result, err
 	}
-	_, err = s.tx.ExecContext(s.ctx, "INSERT OR REPLACE INTO listings(path,mtime,size,entries) VALUES(?,?,?,?)", name, mtime, size, string(encoded))
+	_, err = s.tx.ExecContext(s.ctx, "INSERT OR REPLACE INTO listings(path,mtime,size,entries) VALUES(?,?,?,?)", key, mtime, size, string(encoded))
 	return result, err
 }

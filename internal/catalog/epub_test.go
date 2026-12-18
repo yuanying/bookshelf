@@ -3,6 +3,8 @@ package catalog_test
 import (
 	"archive/zip"
 	"bytes"
+	"crypto/sha256"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -14,14 +16,18 @@ import (
 
 func sampleEPUB(t *testing.T) string {
 	t.Helper()
+	return epubWithMetadata(t, `<dc:title>架空の旅</dc:title><dc:creator>山の人</dc:creator><dc:creator>空の人</dc:creator>
+ <dc:date>2026-02-03</dc:date><dc:description>緑の森</dc:description><dc:subject>冒険譚</dc:subject>
+ <dc:identifier>urn:asin:B000000000</dc:identifier><dc:publisher>雲社</dc:publisher>`)
+}
+
+func epubWithMetadata(t *testing.T, metadata string) string {
+	t.Helper()
 	var book bytes.Buffer
 	z := zip.NewWriter(&book)
 	for name, content := range map[string]string{
 		"META-INF/container.xml": `<container><rootfiles><rootfile full-path="OPS/pkg/content.opf"/></rootfiles></container>`,
-		"OPS/pkg/content.opf": `<package xmlns:dc="urn:dc"><metadata>
- <dc:title>架空の旅</dc:title><dc:creator>山の人</dc:creator><dc:creator>空の人</dc:creator>
- <dc:date>2026-02-03</dc:date><dc:description>緑の森</dc:description><dc:subject>冒険譚</dc:subject>
- <dc:identifier>urn:asin:B000000000</dc:identifier><dc:publisher>雲社</dc:publisher></metadata>
+		"OPS/pkg/content.opf": `<package xmlns:dc="urn:dc"><metadata>` + metadata + `</metadata>
  <manifest><item id="cover" href="../front.jpg" properties="cover-image"/>
  <item id="a" href="a.xhtml"/><item id="b" href="b.xhtml"/>
  <item id="nav" properties="nav" href="../nav.xhtml"/></manifest>
@@ -40,6 +46,74 @@ func sampleEPUB(t *testing.T) string {
 		t.Fatal(err)
 	}
 	return book.String()
+}
+
+func TestKindleReplacementKeepsASINAndRefreshesMetadata(t *testing.T) {
+	root := t.TempDir()
+	c := open(t, root)
+	for _, title := range []string{"初版", "改訂増補版"} {
+		book := epubWithMetadata(t, `<dc:identifier>urn:asin:B01234ABCD</dc:identifier><dc:title>`+title+`</dc:title>`)
+		put(t, root, "kindle/book.epub", book)
+		if _, err := c.Scan(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		item, err := c.GetItem(t.Context(), "kindle:asin:B01234ABCD")
+		if err != nil || item.Title != title {
+			t.Fatalf("want %q under the same ASIN, got %q: %v", title, item.Title, err)
+		}
+	}
+}
+
+func TestKindleFindsBareASINAlongsideUUID(t *testing.T) {
+	root := t.TempDir()
+	put(t, root, "kindle/book.epub", epubWithMetadata(t, `<dc:identifier>urn:uuid:00000000-0000-4000-8000-000000000000</dc:identifier>
+ <dc:identifier>B01234ABCD</dc:identifier>`))
+	c := open(t, root)
+	if _, err := c.Scan(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.GetItem(t.Context(), "kindle:asin:B01234ABCD"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestKindleDuplicateASINFallsBackToBothContentHashes(t *testing.T) {
+	root := t.TempDir()
+	first := sampleEPUB(t)
+	put(t, root, "kindle/one.epub", first)
+	c := open(t, root)
+	if _, err := c.Scan(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	second := epubWithMetadata(t, `<dc:identifier>B000000000</dc:identifier>`)
+	put(t, root, "kindle/two.epub", second)
+	if _, err := c.Scan(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	page, err := c.Search(t.Context(), catalog.SearchParams{})
+	if err != nil || len(page.Items) != 2 {
+		t.Fatalf("duplicate ASIN: %+v %v", page, err)
+	}
+	for _, content := range []string{first, second} {
+		id := model.ItemID(fmt.Sprintf("kindle:%x", sha256.Sum256([]byte(content))))
+		if _, err := c.GetItem(t.Context(), id); err != nil {
+			t.Fatalf("missing hash %s: %v", id, err)
+		}
+	}
+}
+
+func TestKindleWithoutASINKeepsContentHash(t *testing.T) {
+	root := t.TempDir()
+	book := epubWithMetadata(t, `<dc:identifier>123456789X</dc:identifier><dc:identifier>urn:uuid:00000000-0000-4000-8000-000000000000</dc:identifier>`)
+	put(t, root, "kindle/book.epub", book)
+	c := open(t, root)
+	if _, err := c.Scan(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	id := model.ItemID(fmt.Sprintf("kindle:%x", sha256.Sum256([]byte(book))))
+	if _, err := c.GetItem(t.Context(), id); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestMovedAndRenamedKindleBookRetainsIDAfterRebuild(t *testing.T) {
