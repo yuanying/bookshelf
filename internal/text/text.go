@@ -34,7 +34,11 @@ func Item(ctx context.Context, idx *catalog.Index, id model.ItemID, cursor strin
 	case model.CollectionNarou:
 		err = w.narou(ctx, idx, id)
 	case model.CollectionYukkuri:
-		err = w.story(idx.FS(), catalog.Hit{ID: id, Title: item.Title, Authors: item.Authors, Date: item.Date, Rating: item.Rating})
+		body, err := storyText(idx.FS(), catalog.Hit{ID: id, Title: item.Title, Authors: item.Authors, Date: item.Date, Rating: item.Rating})
+		if err != nil {
+			return Page{}, err
+		}
+		w.add(body)
 	default:
 		if len(item.Files) == 0 || item.Files[0].Format != model.FormatEPUB {
 			return Page{}, ErrUnsupported
@@ -64,29 +68,24 @@ func Search(ctx context.Context, idx *catalog.Index, p catalog.SearchParams) (Pa
 		return Page{}, err
 	}
 	for _, story := range stories {
-		if err := ctx.Err(); err != nil {
-			return Page{}, err
-		}
-		if err := w.story(idx.FS(), story); err != nil {
-			return Page{}, err
-		}
+		w.version.Write([]byte(story.ID + "\x00"))
+	}
+	if err := addParts(ctx, w, idx.FS(), stories, storyText); err != nil {
+		return Page{}, err
 	}
 	return w.page()
 }
 
-func (w *window) story(books fs.FS, hit catalog.Hit) error {
+func storyText(books fs.FS, hit catalog.Hit) (string, error) {
 	story, err := readBody(books, hit.ID)
 	if err != nil {
-		return err
+		return "", err
 	}
 	body, err := plain(story.HTML)
 	if err != nil {
-		return err
+		return "", err
 	}
-	w.version.Write([]byte(hit.ID + "\x00"))
-	w.add(fmt.Sprintf("# %s\n作者: %s\n日時: %s\ngood: %d\n", hit.Title, strings.Join(hit.Authors, "、"), hit.Date.Format(time.DateTime), *hit.Rating))
-	w.add(body)
-	return nil
+	return fmt.Sprintf("# %s\n作者: %s\n日時: %s\ngood: %d\n%s", hit.Title, strings.Join(hit.Authors, "、"), hit.Date.Format(time.DateTime), *hit.Rating, body), nil
 }
 
 func (w *window) epub(ctx context.Context, books fs.FS, item model.Item) error {
@@ -135,16 +134,20 @@ func (w *window) narou(ctx context.Context, idx *catalog.Index, id model.ItemID)
 		return err
 	}
 	defer func() { _ = episodes.Close() }()
-	for batch := range slices.Chunk(episodes.List, 16) {
+	return addParts(ctx, w, episodes.FS, episodes.List, readEpisode)
+}
+
+func addParts[T any](ctx context.Context, w *window, books fs.FS, parts []T, read func(fs.FS, T) (string, error)) error {
+	for batch := range slices.Chunk(parts, 16) {
 		lines := make([]string, len(batch))
 		var group errgroup.Group
 		group.SetLimit(8)
-		for i, episode := range batch {
+		for i, part := range batch {
 			group.Go(func() error {
 				if err := ctx.Err(); err != nil {
 					return err
 				}
-				body, err := readEpisode(episodes.FS, episode)
+				body, err := read(books, part)
 				lines[i] = body
 				return err
 			})
