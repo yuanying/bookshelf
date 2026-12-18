@@ -30,27 +30,32 @@ const (
 
 // File is a downloadable original. Path is slash-separated and relative to the books root.
 type File struct {
-	Format Format
-	Path   string
+	Format Format `json:"format"`
+	Path   string `json:"path"`
 }
 
 // Part is a table of contents entry. ID is opaque and scoped to the item.
 type Part struct {
-	ID    string
-	Title string
+	ID    string `json:"id"`
+	Title string `json:"title"`
 }
 
 type Item struct {
-	ID         ItemID
-	Collection Collection
-	Title      string
-	Authors    []string
-	Date       *time.Time // Publication or posting time; nil when unknown.
-	Rating     *int       // Yukkuri good count; nil means unrated.
-	Synopsis   string
-	Tags       []string
-	Files      []File
-	Parts      []Part // In reading order.
+	ID          ItemID     `json:"id"`
+	Collection  Collection `json:"collection"`
+	Title       string     `json:"title"`
+	Authors     []string   `json:"authors"`
+	Date        *time.Time `json:"date"`   // Publication or posting time; nil when unknown.
+	Rating      *int       `json:"rating"` // Yukkuri good count; nil means unrated.
+	Synopsis    string     `json:"synopsis,omitempty"`
+	Tags        []string   `json:"tags,omitempty"`
+	Files       []File     `json:"files"`
+	Parts       []Part     `json:"parts,omitempty"` // In reading order.
+	Publisher   string     `json:"publisher,omitempty"`
+	Identifiers []string   `json:"identifiers,omitempty"`
+	Cover       string     `json:"cover,omitempty"` // Path within the EPUB.
+	Size        string     `json:"size,omitempty"`
+	Subtitle    string     `json:"sub,omitempty"`
 }
 
 // Review is unique per item and writer. UpdatedAt records the latest write.
