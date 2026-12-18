@@ -1,0 +1,140 @@
+package reviews
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"io/fs"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/yuanying/bookshelf/internal/catalog"
+	"github.com/yuanying/bookshelf/internal/model"
+	"github.com/yuanying/bookshelf/internal/storage"
+)
+
+const MaxBodyBytes = 64 << 10
+
+var (
+	ErrInvalidBody = errors.New("invalid review body")
+	ErrNoWriter    = errors.New("authenticated writer required")
+)
+
+type writerKey struct{}
+
+// WithWriter records the writer identified by the Web or MCP authenticator.
+func WithWriter(ctx context.Context, id model.WriterID) context.Context {
+	return context.WithValue(ctx, writerKey{}, id)
+}
+
+func Writer(ctx context.Context) model.WriterID {
+	id, _ := ctx.Value(writerKey{}).(model.WriterID)
+	return id
+}
+
+type Store struct {
+	db    *sql.DB
+	index *catalog.Index
+}
+
+const schema = `
+CREATE TABLE IF NOT EXISTS reviews (
+ item_id TEXT NOT NULL,
+ writer_id TEXT NOT NULL,
+ body TEXT NOT NULL,
+ updated_ns INTEGER NOT NULL,
+ PRIMARY KEY(item_id, writer_id)
+);
+CREATE INDEX IF NOT EXISTS by_writer ON reviews(writer_id, updated_ns DESC);
+`
+
+func Open(books, filename string, index *catalog.Index) (*Store, error) {
+	db, err := storage.Open(books, filename, schema)
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(1)
+	return &Store{db: db, index: index}, nil
+}
+
+func (s *Store) Close() error { return s.db.Close() }
+
+func (s *Store) Put(ctx context.Context, id model.ItemID, body string) (model.Review, error) {
+	writer := Writer(ctx)
+	if writer == "" {
+		return model.Review{}, ErrNoWriter
+	}
+	if len(body) > MaxBodyBytes || !utf8.ValidString(body) || strings.TrimSpace(body) == "" {
+		return model.Review{}, ErrInvalidBody
+	}
+	found, err := s.index.ExistingItems(ctx, []model.ItemID{id})
+	if err != nil {
+		return model.Review{}, err
+	}
+	if !found[id] {
+		return model.Review{}, fs.ErrNotExist
+	}
+	r := model.Review{ItemID: id, WriterID: writer, Body: body, UpdatedAt: time.Now().UTC()}
+	_, err = s.db.ExecContext(ctx, `INSERT INTO reviews(item_id, writer_id, body, updated_ns) VALUES(?,?,?,?)
+		ON CONFLICT(item_id, writer_id) DO UPDATE SET body=excluded.body, updated_ns=excluded.updated_ns`,
+		id, writer, body, r.UpdatedAt.UnixNano())
+	return r, err
+}
+
+func (s *Store) Delete(ctx context.Context, id model.ItemID) error {
+	writer := Writer(ctx)
+	if writer == "" {
+		return ErrNoWriter
+	}
+	_, err := s.db.ExecContext(ctx, "DELETE FROM reviews WHERE item_id=? AND writer_id=?", id, writer)
+	return err
+}
+
+type Entry struct {
+	model.Review
+	ItemMissing bool `json:"item_missing"`
+}
+
+func (s *Store) ByItem(ctx context.Context, id model.ItemID) ([]Entry, error) {
+	return s.list(ctx, "item_id=?", string(id))
+}
+
+func (s *Store) ByWriter(ctx context.Context, writer model.WriterID) ([]Entry, error) {
+	return s.list(ctx, "writer_id=?", string(writer))
+}
+
+func (s *Store) list(ctx context.Context, filter, value string) ([]Entry, error) {
+	if Writer(ctx) == "" {
+		return nil, ErrNoWriter
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT item_id, writer_id, body, updated_ns FROM reviews WHERE `+filter+`
+		ORDER BY updated_ns DESC, item_id, writer_id`, value)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	entries := []Entry{}
+	var ids []model.ItemID
+	for rows.Next() {
+		var entry Entry
+		var ns int64
+		if err := rows.Scan(&entry.ItemID, &entry.WriterID, &entry.Body, &ns); err != nil {
+			return nil, err
+		}
+		entry.UpdatedAt = time.Unix(0, ns).UTC()
+		entries = append(entries, entry)
+		ids = append(ids, entry.ItemID)
+	}
+	if err := rows.Err(); err != nil || len(entries) == 0 {
+		return entries, err
+	}
+	found, err := s.index.ExistingItems(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	for i := range entries {
+		entries[i].ItemMissing = !found[entries[i].ItemID]
+	}
+	return entries, nil
+}
