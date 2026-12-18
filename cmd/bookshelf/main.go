@@ -14,6 +14,7 @@ import (
 
 	"github.com/yuanying/bookshelf/internal/catalog"
 	"github.com/yuanying/bookshelf/internal/reviews"
+	"github.com/yuanying/bookshelf/internal/study"
 	"github.com/yuanying/bookshelf/web"
 )
 
@@ -25,6 +26,9 @@ func main() {
 	index := flag.String("index", cmp.Or(os.Getenv("BOOKSHELF_INDEX"), "bookshelf-index.db"), "SQLite index file outside the books root")
 	reviewFile := flag.String("reviews", cmp.Or(os.Getenv("BOOKSHELF_REVIEWS"), "bookshelf-reviews.db"), "persistent SQLite reviews file outside the books root")
 	writers := flag.String("gated-writers", os.Getenv("BOOKSHELF_GATED_WRITERS"), "comma-separated gated subject=writer mappings")
+	mcpListen := flag.String("mcp-listen", os.Getenv("BOOKSHELF_MCP_LISTEN"), "internal MCP listen address (disabled if empty)")
+	mcpAudience := flag.String("mcp-audience", os.Getenv("BOOKSHELF_MCP_AUDIENCE"), "audience for the relay token")
+	mcpSubject := flag.String("mcp-subject", os.Getenv("BOOKSHELF_MCP_SUBJECT"), "allowed relay ServiceAccount username")
 	showVersion := flag.Bool("version", false, "print the version and exit")
 	flag.Parse()
 	if flag.NArg() != 0 {
@@ -44,8 +48,20 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	var mcpHandler http.Handler
+	if *mcpListen != "" {
+		mcpHandler, err = study.NewHandler(idx, store, *mcpAudience, *mcpSubject)
+		if err != nil {
+			log.Fatal(err)
+		}
+	}
 	if err := scanBooks(idx); err != nil {
 		log.Fatal(err)
+	}
+	if mcpHandler != nil {
+		mcpServer := &http.Server{Addr: *mcpListen, Handler: mcpHandler, ReadHeaderTimeout: 5 * time.Second}
+		log.Printf("bookshelf MCP listening on %s", *mcpListen)
+		go func() { log.Fatal(mcpServer.ListenAndServe()) }()
 	}
 	go func() {
 		for range time.Tick(time.Hour) {
@@ -109,6 +125,7 @@ func newHandler(idx *catalog.Index, store *reviews.Store, protect func(http.Hand
 		api := http.NewServeMux()
 		registerCatalog(api, idx)
 		registerText(api, idx)
+		registerDownloads(api, idx)
 		registerReviews(api, store)
 		mux.Handle("/api/", protect(api))
 	}

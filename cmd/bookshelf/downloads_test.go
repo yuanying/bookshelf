@@ -1,0 +1,70 @@
+package main
+
+import (
+	"mime"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/yuanying/bookshelf/internal/catalog"
+)
+
+func downloadShelf(t *testing.T, files map[string]string) (*catalog.Index, http.Handler) {
+	t.Helper()
+	root := t.TempDir()
+	for name, data := range files {
+		file := filepath.Join(root, name)
+		if err := os.MkdirAll(filepath.Dir(file), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(file, []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	idx, err := catalog.Open(root, filepath.Join(t.TempDir(), "index.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = idx.Close() })
+	if _, err := idx.Scan(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	return idx, newHandler(idx, nil, func(next http.Handler) http.Handler { return next })
+}
+
+func TestDownloadOriginal(t *testing.T) {
+	const name = "本 100%.zip"
+	idx, h := downloadShelf(t, map[string]string{
+		"comics/棚/" + name:    "0123456789",
+		"comics/棚/本 100%.pdf": "unindexed",
+	})
+	page, err := idx.Search(t.Context(), catalog.SearchParams{})
+	if err != nil || len(page.Items) != 1 {
+		t.Fatal(page, err)
+	}
+	url := "/api/items/" + string(page.Items[0].ID) + "/download?format="
+	t.Run("resume with original filename", func(t *testing.T) {
+		w := httptest.NewRecorder()
+		r := httptest.NewRequest("GET", url+"zip", nil)
+		r.Header.Set("Range", "bytes=3-")
+		h.ServeHTTP(w, r)
+		if w.Code != 206 || w.Body.String() != "3456789" {
+			t.Fatalf("resume = %d %q", w.Code, w.Body)
+		}
+		header := w.Header().Get("Content-Disposition")
+		kind, params, err := mime.ParseMediaType(header)
+		if err != nil || kind != "attachment" || params["filename"] != name || !strings.Contains(header, "filename*=") {
+			t.Fatalf("disposition = %q, %v", header, err)
+		}
+	})
+	t.Run("no fallback to a neighboring file", func(t *testing.T) {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest("GET", url+"pdf", nil))
+		if w.Code != 404 {
+			t.Fatalf("unindexed file = %d %q", w.Code, w.Body)
+		}
+	})
+}

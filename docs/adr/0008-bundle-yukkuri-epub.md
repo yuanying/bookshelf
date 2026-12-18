@@ -10,7 +10,7 @@ yukkuri の既存の生成物は作者別と月別で、評価順や任意の日
 ## Decision
 
 1. **まとめる対象。** 最初の版は `collection=yukkuri` だけを対象とする。著者や日付範囲の条件と、評価（`good`）の最低値、上位件数、順位範囲を組み合わせて SS を選べる。一冊にまとめる件数に上限を設ける。
-2. **生成と配布。** `GET /bundle.epub` が選んだ SS を結果の順に一話一章の縦書き EPUB に組み立てる。手元の本文と画像を読み取るだけとし、既存の Ruby スクリプトの実行、原本への書き戻し、外部への取得をしない。生成した EPUB は Web から受け取り、MCP には EPUB のバイト列を返さない。
+2. **生成と配布。** `GET /api/bundle.epub` が選んだ SS を結果の順に一話一章の縦書き EPUB に組み立てる。手元の本文と画像を読み取るだけとし、既存の Ruby スクリプトの実行、原本への書き戻し、外部への取得をしない。生成した EPUB は Web から受け取り、MCP には EPUB のバイト列を返さない。
 
 ### 本 ADR で決定しないこと
 
@@ -33,4 +33,5 @@ yukkuri の既存の生成物は作者別と月別で、評価順や任意の日
 
 ## References
 
+- [Web のルーティング](../../cmd/bookshelf/main.go) の `newHandler` と [ダウンロードの登録](../../cmd/bookshelf/downloads.go) の `registerDownloads`（2026-12-18 確認）
 - yukkuri の `lib/anko.rb` の `Anko::AbstractEPub#create`、`Anko::DateEPub#create`、`Anko::SSDownloader` と、`book/authors/`、`book/date/` の生成物の区分（2026-12-18 に読み取り専用で確認）

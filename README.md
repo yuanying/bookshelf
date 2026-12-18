@@ -29,7 +29,7 @@ make build
 
 `cmd/bookshelf` のハンドラと同じ検索・詳細取得を Go から `catalog.Index.Search` と `GetItem` で呼び出せます。
 
-- `GET /api/search` は `items` と、続きがあれば `next_cursor` を返します。各項目には `id`、`collection`、`title`、`authors`、`date`、`rating`、`files` が入ります。ファイルの `path` は本棚ルートからの相対パスです。
+- `GET /api/search` は `items` と、続きがあれば `next_cursor` を返します。各項目には `id`、`collection`、`title`、`authors`、`date`、`rating`、`files` が入り、タグがあれば `tags` も返します。ファイルの `path` は本棚ルートからの相対パスです。
 - `GET /api/items/{id}` は、あらすじ、タグ、目次などを含む詳細を返します。該当項目がなければ `404` です。
 - `POST /api/scan` は差分を取り込み、collection ごとの `counts`、追加と更新の合計 `updated`、削除件数 `removed` を返します。走査中なら `409` です。
 
@@ -44,6 +44,14 @@ make build
 | `min_rating` | 評価の下限。0 でも未評価は除きます。 |
 | `sort` | 関連度順 `relevance` が既定。新しい順は `date`、高評価順は `rating` です。 |
 | `limit`、`cursor` | 1 ページ 1〜100 件、既定は 20 件。次のページでは同じ条件で `next_cursor` を `cursor` に渡します。 |
+
+## ダウンロード
+
+- `GET /api/items/{id}/download?format=epub` は原本をそのまま返します。`files` にある形式（`epub`、`mobi`、`pdf`、`zip`）を指定します。指定の形式がなければ `404` です。途中から再開するには `Range` を使います。
+- `GET /api/bundle.epub?collection=yukkuri&sort=rating&limit=100` は評価上位 100 件の SS を一冊の縦書き EPUB にまとめます。`collection=yukkuri` は必須です。語、著者、日付、最低評価、並び順は目録と同じです。
+- `limit` の代わりに `rank_from=101&rank_to=200` を指定すると、絞り込み後の 101 位から 200 位までを含めます。`cursor` は使えません。件数も順位も省略すると全件を対象にします。
+
+一冊の上限は 500 件です。501 件以上を指定した場合や、全件取得で 500 件を超える場合は `400`、該当なしは `404` を返します。手元に本文のない SS は章に「本文未取得」と表示します。
 
 ## 本文の JSON API
 
@@ -60,6 +68,26 @@ make build
 - `DELETE /api/items/{id}/review` は自分の感想だけを削除して `204` を返します。元の本がなくても削除できます。
 
 一覧はログイン中の `current_writer_id` と更新の新しい順の `reviews` 配列を返します。各感想は `item_id`、`writer_id`、`body`、`updated_at` を持ちます。一覧にはさらに `item_missing` が付きます。索引から消えた項目の感想は `item_missing: true` で残り、同じパスに置いた別の本には引き継ぎません。
+
+## 書斎の MCP
+
+Web とは別のポートで Streamable HTTP の `/mcp` を提供します。既定では無効です。Kubernetes 内で次の値を設定してください。フラグは環境変数より優先します。
+
+| 環境変数 | フラグ | 設定例 |
+| --- | --- | --- |
+| `BOOKSHELF_MCP_LISTEN` | `-mcp-listen` | `:8081` |
+| `BOOKSHELF_MCP_AUDIENCE` | `-mcp-audience` | `bookshelf` |
+| `BOOKSHELF_MCP_SUBJECT` | `-mcp-subject` | `system:serviceaccount:natsumi:mcp-relay` |
+
+本棚の ServiceAccount にクラスタ全体で `authentication.k8s.io` の `tokenreviews` を `create` する権限を付けます。本棚は Pod にマウントされた CA と ServiceAccount トークンで Kubernetes API に接続します。すべての要求で中継の Bearer トークンを TokenReview にかけ、認証済みの audience と主体が設定に一致しなければ `401` を返します。
+
+[mcp-relay の内部サービス](https://github.com/yuanying/mcp-relay/blob/v0.1.4/README.md#内部サービス本棚) に本棚を登録し、中継に本棚専用の audience のトークンを投影します。MCP のポートは内部 Service だけに公開し、Web の Ingress には載せません。本棚の待ち受けは HTTP です。トークンと本文を守るため、TLS 終端などで通信経路を保護してから接続してください。
+
+初期化と一覧取得には中継の認証だけが必要です。道具を使うときは [ADR-0005](docs/adr/0005-serve-mcp-in-study.md) に従い、`Kutara-Room: study` と `Kutara-Resident` の住人 ID も確認します。
+
+- `search` は目録と同じ検索条件で本を探します。`get_item` は検索結果の `id` から詳細を返します。
+- `get_text` は `id` または yukkuri の検索条件を受け取ります。`next_cursor` がなくなるまで同じ条件で `cursor` に続きを指定し、各ページの `text` を順につなぎます。
+- `list_reviews` は `item_id` または `writer_id` で感想を一覧します。`write_review` は `item_id` と `body` で自分の感想を保存し、`delete_review` は `item_id` で自分の感想だけを削除します。
 
 ## 開発とリリース
 

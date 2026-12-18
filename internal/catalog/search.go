@@ -37,6 +37,7 @@ type Hit struct {
 	Collection model.Collection `json:"collection"`
 	Date       *time.Time       `json:"date"`
 	Rating     *int             `json:"rating"`
+	Tags       []string         `json:"tags,omitempty"`
 	Files      []model.File     `json:"files"`
 }
 
@@ -52,10 +53,19 @@ func (idx *Index) Search(ctx context.Context, p SearchParams) (Page, error) {
 
 // Stories selects one ordered set of SS for export, not a page of search results.
 func (idx *Index) Stories(ctx context.Context, p SearchParams) ([]Hit, error) {
+	return idx.StoriesFrom(ctx, p, 1)
+}
+
+// StoriesFrom starts at a one-based rank within the filtered search results.
+func (idx *Index) StoriesFrom(ctx context.Context, p SearchParams, first int) ([]Hit, error) {
 	const maxStories = 500
-	if p.Cursor != "" || p.Collection != "" && p.Collection != model.CollectionYukkuri {
+	if first < 1 || p.Cursor != "" || p.Collection != "" && p.Collection != model.CollectionYukkuri {
 		return nil, ErrInvalidSearch
 	}
+	if p.Limit > maxStories {
+		return nil, ErrTooManyStories
+	}
+	p.Cursor = strconv.Itoa(first - 1)
 	p.Collection = model.CollectionYukkuri
 	all := p.Limit == 0
 	if all {
