@@ -27,6 +27,12 @@ type Index struct {
 
 const schema = `
 PRAGMA journal_mode=WAL;
+CREATE TABLE IF NOT EXISTS listings(
+ path TEXT PRIMARY KEY,
+ mtime INTEGER NOT NULL,
+ size INTEGER NOT NULL,
+ entries TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS items(
  id TEXT NOT NULL UNIQUE,
  stamp BLOB NOT NULL,
@@ -155,6 +161,9 @@ func (idx *Index) Scan(ctx context.Context) (Stats, error) {
 		if err := s.books(collection); err != nil {
 			return Stats{}, err
 		}
+	}
+	if err := s.narou(); err != nil {
+		return Stats{}, err
 	}
 	for id := range s.old {
 		if _, err := tx.ExecContext(ctx, "DELETE FROM items WHERE id=?", id); err != nil {
