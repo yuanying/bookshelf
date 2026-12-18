@@ -32,7 +32,7 @@ func downloadShelf(t *testing.T, files map[string]string) (*catalog.Index, http.
 	if _, err := idx.Scan(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	return idx, newHandler(idx, nil, func(next http.Handler) http.Handler { return next })
+	return idx, newHandler(idx, nil, protection{web: func(next http.Handler) http.Handler { return next }})
 }
 
 func TestDownloadOriginal(t *testing.T) {

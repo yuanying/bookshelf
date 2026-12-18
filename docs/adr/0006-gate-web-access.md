@@ -9,7 +9,7 @@
 
 ## Decision
 
-1. **Web の入口。** `books.fraction.jp` は gated Ingress を通し、`github:yuanying` にのみ許可する。原本、メタデータ、感想と更新操作を直接のサービス経路で公開しない。本棚は署名済みの `Gated-Assertion` を検証し、許可した `sub` を設定の対応表から書き手 ID に変換する。対応表では `github:yuanying` を `yuanying` に対応させる。署名検証やマッピングができなければ、保護された操作を拒否する。データに触れない稼働確認は認証の対象にしない。
+1. **Web の入口。** `books.fraction.jp` は gated Ingress を通し、Web は `github:yuanying` にのみ許可する。同じホストとポートの `/mcp` は中継専用とする。本人には `/mcp` を許可せず、中継には `/api/` を許可しない。原本、メタデータ、感想と更新操作を直接のサービス経路で公開しない。本棚は署名済みの `Gated-Assertion` を検証し、許可した `sub` を設定の対応表から書き手 ID に変換する。対応表では `github:yuanying` を `yuanying` に対応させる。署名検証やマッピングができなければ、保護された操作を拒否する。データに触れない稼働確認は認証の対象にしない。
 2. **画面の役割。** 検索と絞り込み、表紙とあらすじを含む詳細、原本の形式の選択、全員の感想の閲覧と本人の感想の編集・削除、まとめ EPUB、索引の手動更新を提供する。リーダーは作らない。
 3. **ダウンロード。** `GET /api/items/{id}/download?format=…` は項目に登録された形式の原本を変換せず返す。指定した形式がなければ別形式の変換やパスの推測をしない。
 
@@ -32,6 +32,7 @@
 
 ## References
 
+- [本棚の認証](../../cmd/bookshelf/gated.go) の `gatedProtection`（2026-12-18 確認）
 - [Web のルーティング](../../cmd/bookshelf/main.go) の `newHandler` と [原本のダウンロード](../../cmd/bookshelf/downloads.go) の `registerDownloads`（2026-12-18 確認）
 - fleet-infra の `apps/aphrael/prod/ingress.yaml` の `ingressClassName`（2026-12-18 確認）
 - [gated のバックエンド向けアサーション](https://github.com/yuanying/gated/blob/3316d85068736def6747669553cd23844579d3d3/docs/backend-assertion.md)（2026-12-18 確認）

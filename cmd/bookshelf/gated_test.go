@@ -4,10 +4,12 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -25,12 +27,11 @@ func sign(key ed25519.PrivateKey, header, claims string) string {
 	return input + "." + encode(ed25519.Sign(key, []byte(input)))
 }
 
-func TestGatedOnlyAdmitsAssertionsForThisSiteAndMappedSubject(t *testing.T) {
+const assertionHeader = `{"alg":"EdDSA","typ":"gated-assertion+jwt","kid":"one"}`
+
+func testGated(t *testing.T) (ed25519.PrivateKey, jwksTransport) {
+	t.Helper()
 	pub, key, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, other, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -41,14 +42,23 @@ func TestGatedOnlyAdmitsAssertionsForThisSiteAndMappedSubject(t *testing.T) {
 		}
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(set))}, nil
 	})
-	protect, err := webProtection("github:alice=reader", transport)
+	return key, transport
+}
+
+func TestGatedOnlyAdmitsAssertionsForThisSiteAndMappedSubject(t *testing.T) {
+	key, transport := testGated(t)
+	_, other, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := protect(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	protect, err := gatedProtection("github:alice=reader", "", transport)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := protect.web(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = fmt.Fprint(w, reviews.Writer(r.Context()))
 	}))
-	header := `{"alg":"EdDSA","typ":"gated-assertion+jwt","kid":"one"}`
+	header := assertionHeader
 	now := time.Now().Unix()
 	claims := func(at int64) string {
 		return fmt.Sprintf(`{"iss":"https://auth.fraction.jp","sub":"github:alice","aud":"books.fraction.jp","iat":%d,"exp":%d}`, at, at+60)
@@ -86,4 +96,93 @@ func TestGatedOnlyAdmitsAssertionsForThisSiteAndMappedSubject(t *testing.T) {
 			t.Errorf("%s: %d %s", name, w.Code, w.Body)
 		}
 	}
+}
+
+func TestGatedRejectsNonServiceAccountRelay(t *testing.T) {
+	if _, err := gatedProtection("", "github:yuanying", nil); err == nil {
+		t.Fatal("accepted a GitHub account as the MCP relay")
+	}
+}
+
+func TestGatedRejectsRelayInWebWriters(t *testing.T) {
+	const relay = "system:serviceaccount:natsumi:mcp-relay"
+	if _, err := gatedProtection(relay+"=reader", relay, nil); err == nil {
+		t.Fatal("accepted the MCP relay as a web writer")
+	}
+}
+
+func TestGatedSeparatesRelayAndWebWriter(t *testing.T) {
+	const relay = "system:serviceaccount:natsumi:mcp-relay"
+	key, transport := testGated(t)
+	protect, err := gatedProtection("github:yuanying=yuanying", relay, transport)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	idx, store, err := openStores(t.TempDir(), filepath.Join(dir, "index.db"), filepath.Join(dir, "reviews.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = idx.Close(); _ = store.Close() }()
+	h := newHandler(idx, store, protect)
+	assertion := func(subject string) string {
+		now := time.Now().Unix()
+		return sign(key, assertionHeader, fmt.Sprintf(`{"iss":"https://auth.fraction.jp","sub":%q,"aud":"books.fraction.jp","iat":%d,"exp":%d}`, subject, now, now+60))
+	}
+	const initialize = `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"relay","version":"1"}}}`
+	const search = `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"search","arguments":{}}}`
+	post := func(token, body string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest("POST", "https://books.fraction.jp/mcp", strings.NewReader(body))
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("Accept", "application/json, text/event-stream")
+		r.Header.Set("Gated-Assertion", token)
+		if body == search {
+			r.Header.Set("Kutara-Resident", "mana")
+			r.Header.Set("Kutara-Room", "study")
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w
+	}
+	t.Run("relay initializes without resident headers", func(t *testing.T) {
+		w := post(assertion(relay), initialize)
+		var reply struct {
+			Result struct{ ProtocolVersion string }
+		}
+		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &reply) != nil || reply.Result.ProtocolVersion != "2025-11-25" {
+			t.Fatalf("initialize: %d %s", w.Code, w.Body)
+		}
+	})
+	t.Run("relay can search for a study resident", func(t *testing.T) {
+		w := post(assertion(relay), search)
+		var reply struct {
+			Result struct{ StructuredContent struct{ Items []any } }
+		}
+		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &reply) != nil || reply.Result.StructuredContent.Items == nil {
+			t.Fatalf("tools/call: %d %s", w.Code, w.Body)
+		}
+	})
+	t.Run("resident headers cannot authorize a web writer or another service account", func(t *testing.T) {
+		for _, subject := range []string{"github:yuanying", relay + "-other"} {
+			if w := post(assertion(subject), search); w.Code != http.StatusUnauthorized {
+				t.Errorf("%s tools/call: %d %s", subject, w.Code, w.Body)
+			}
+		}
+	})
+	t.Run("resident headers cannot authorize a forged relay assertion", func(t *testing.T) {
+		forged := strings.Split(assertion(relay), ".")
+		forged[2] = base64.RawURLEncoding.EncodeToString(make([]byte, ed25519.SignatureSize))
+		if w := post(strings.Join(forged, "."), search); w.Code != http.StatusUnauthorized {
+			t.Fatalf("forged tools/call: %d %s", w.Code, w.Body)
+		}
+	})
+	t.Run("relay cannot use the web API", func(t *testing.T) {
+		r := httptest.NewRequest("GET", "/api/search", nil)
+		r.Header.Set("Gated-Assertion", assertion(relay))
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != http.StatusUnauthorized {
+			t.Fatalf("GET /api/search: %d %s", w.Code, w.Body)
+		}
+	})
 }

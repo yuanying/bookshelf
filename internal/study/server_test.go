@@ -2,7 +2,6 @@ package study
 
 import (
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -19,7 +18,6 @@ type relayHeaders http.Header
 
 func (headers relayHeaders) RoundTrip(r *http.Request) (*http.Response, error) {
 	r = r.Clone(r.Context())
-	r.Header.Set("Authorization", "Bearer relay")
 	for name, values := range headers {
 		r.Header[name] = values
 	}
@@ -59,16 +57,7 @@ func TestStudyTools(t *testing.T) {
 	}
 	defer func() { _ = store.Close() }()
 
-	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = fmt.Fprint(w, `{"status":{"authenticated":true,"user":{"username":"relay"},"audiences":["bookshelf"]}}`)
-	}))
-	defer api.Close()
-	token := filepath.Join(data, "token")
-	if err := os.WriteFile(token, []byte("sa"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	reviewer := tokenReviewer{client: api.Client(), api: api.URL, tokenFile: token, subject: "relay", audience: "bookshelf"}
-	srv := httptest.NewServer(reviewer.handler(idx, store))
+	srv := httptest.NewServer(NewHandler(idx, store))
 	defer srv.Close()
 	connect := func(headers relayHeaders) *mcp.ClientSession {
 		t.Helper()

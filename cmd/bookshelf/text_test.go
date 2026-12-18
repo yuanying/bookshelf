@@ -37,7 +37,7 @@ func TestTextAPI(t *testing.T) {
 	if _, err := idx.Scan(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	h := newHandler(idx, nil, func(next http.Handler) http.Handler { return next })
+	h := newHandler(idx, nil, protection{web: func(next http.Handler) http.Handler { return next }})
 	t.Run("item returns JSON text", func(t *testing.T) {
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, httptest.NewRequest("GET", "/api/items/yukkuri:1/text", nil))
