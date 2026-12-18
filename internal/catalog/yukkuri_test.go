@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/yuanying/bookshelf/internal/catalog"
@@ -16,6 +17,20 @@ func row(no, good int, date, author string) string {
  <td><a>海の物語 %d</a></td><td><span>島めぐり</span><span>風景</span></td><td><span>南の島</span></td>
  <td></td><td><a>%s</a></td><td><b>%d</b></td><td></td><td></td><td></td><td></td>
  <td><span>3KB</span></td><td>%s</td></tr>`, no, no, author, good, date)
+}
+
+func TestUntitledStoryCanBeFoundByItsAnkoNumber(t *testing.T) {
+	root := t.TempDir()
+	untitled := strings.Replace(row(42, 1, "23/01/02 00:00:00", ""), "海の物語 42", "", 1)
+	put(t, root, "yukkuri/db/raw/001.html", "<table>"+untitled+"</table>")
+	c := open(t, root)
+	if _, err := c.Scan(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	page, err := c.Search(t.Context(), catalog.SearchParams{Query: "anko42"})
+	if err != nil || len(page.Items) != 1 || page.Items[0].Title != "anko42" {
+		t.Fatalf("untitled: %+v %v", page, err)
+	}
 }
 
 func TestYukkuriAnonymousZeroRatingAndIndependentSummary(t *testing.T) {

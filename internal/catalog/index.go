@@ -202,7 +202,7 @@ func (s *scan) add(item model.Item, metadata string, read func(*model.Item) erro
 		if err != nil {
 			return err
 		}
-		fmt.Fprintf(digest, "%s\x00%d:%d\n", name, info.Size(), info.ModTime().UnixNano())
+		_, _ = fmt.Fprintf(digest, "%s\x00%d:%d\n", name, info.Size(), info.ModTime().UnixNano())
 	}
 	stamp := digest.Sum(nil)
 	old := s.old[item.ID]

@@ -2,6 +2,7 @@ package catalog
 
 import (
 	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -101,7 +102,7 @@ func parseStories(data []byte) ([]model.Item, error) {
 		}
 		entry := model.Item{
 			ID: model.ItemID("yukkuri:" + number), Collection: model.CollectionYukkuri,
-			Title: anchorText(cells[2]), Subtitle: nodeText(cells[4]), Rating: &rating,
+			Title: cmp.Or(anchorText(cells[2]), "anko"+number), Subtitle: nodeText(cells[4]), Rating: &rating,
 			Size: nodeText(cells[12]), Date: &posted,
 		}
 		if author := strings.TrimSpace(authorCount.ReplaceAllString(anchorText(cells[6]), "")); author != "" {

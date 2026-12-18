@@ -35,7 +35,10 @@ func (s *scan) books(collection model.Collection) error {
 		}
 		ext := path.Ext(name)
 		format := model.Format(strings.ToLower(strings.TrimPrefix(ext, ".")))
-		if format != model.FormatEPUB && !(collection == model.CollectionTech && format == model.FormatPDF || collection == model.CollectionComics && format == model.FormatZIP) {
+		supported := format == model.FormatEPUB ||
+			collection == model.CollectionTech && format == model.FormatPDF ||
+			collection == model.CollectionComics && format == model.FormatZIP
+		if !supported {
 			return nil
 		}
 		// File books have no universal identifier. Hash the root-relative primary
