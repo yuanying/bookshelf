@@ -1,0 +1,37 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "description": "CI runs on every PR so the shared auto-merge preset can wait for checks. Tidy Go dependencies and rewrite imports for module major updates.",
+  "extends": [
+    "github>yuanying/renovate-config",
+    "github>yuanying/renovate-config:automerge-patch"
+  ],
+  "postUpdateOptions": [
+    "gomodTidy",
+    "gomodUpdateImportPaths"
+  ],
+  "packageRules": [
+    {
+      "description": "Use the same Node version in CI and the container build stage.",
+      "matchDepNames": [
+        "node"
+      ],
+      "matchManagers": [
+        "dockerfile",
+        "nodenv"
+      ],
+      "groupName": "Node.js"
+    },
+    {
+      "description": "Use the same Go version in CI and the container build stage.",
+      "matchDepNames": [
+        "go",
+        "golang"
+      ],
+      "matchManagers": [
+        "gomod",
+        "dockerfile"
+      ],
+      "groupName": "Go toolchain"
+    }
+  ]
+}
