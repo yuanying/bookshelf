@@ -61,7 +61,11 @@ func (s *scan) narou() error {
 			}
 		}
 		toc := path.Join(dir, "toc.yaml")
-		if err := s.add(item, toc, func(it *model.Item) error {
+		stamp, err := s.fileStamp(toc)
+		if err != nil {
+			return err
+		}
+		if err := s.add(item, stamp, func(it *model.Item) error {
 			data, err := fs.ReadFile(s.fs, toc)
 			if err != nil {
 				return err

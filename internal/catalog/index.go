@@ -180,9 +180,17 @@ func (idx *Index) Scan(ctx context.Context) (Stats, error) {
 	return s.stats, nil
 }
 
+func (s *scan) fileStamp(name string) (string, error) {
+	info, err := fs.Stat(s.fs, name)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%s\x00%d:%d\n", name, info.Size(), info.ModTime().UnixNano()), nil
+}
+
 // The seed includes metadata from shared listings. Each entry also tracks its
 // own files so a changed summary or TOC does not invalidate the whole listing.
-func (s *scan) add(item model.Item, metadata string, read func(*model.Item) error) error {
+func (s *scan) add(item model.Item, metadataStamp string, read func(*model.Item) error) error {
 	if err := s.ctx.Err(); err != nil {
 		return err
 	}
@@ -190,20 +198,14 @@ func (s *scan) add(item model.Item, metadata string, read func(*model.Item) erro
 	if err := json.NewEncoder(digest).Encode(item); err != nil {
 		return err
 	}
-	var paths []string
 	for _, file := range item.Files {
-		paths = append(paths, file.Path)
-	}
-	if metadata != "" {
-		paths = append(paths, metadata)
-	}
-	for _, name := range paths {
-		info, err := fs.Stat(s.fs, name)
+		stamp, err := s.fileStamp(file.Path)
 		if err != nil {
 			return err
 		}
-		_, _ = fmt.Fprintf(digest, "%s\x00%d:%d\n", name, info.Size(), info.ModTime().UnixNano())
+		digest.Write([]byte(stamp))
 	}
+	digest.Write([]byte(metadataStamp))
 	stamp := digest.Sum(nil)
 	old := s.old[item.ID]
 	delete(s.old, item.ID)

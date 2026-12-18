@@ -14,6 +14,7 @@ import (
 
 	"github.com/yuanying/bookshelf/internal/model"
 	"golang.org/x/net/html"
+	"golang.org/x/sync/errgroup"
 )
 
 func (s *scan) yukkuri() error {
@@ -34,26 +35,21 @@ func (s *scan) yukkuri() error {
 		if err != nil {
 			return err
 		}
-		for _, entry := range entries {
+		summaries, err := s.summaries(entries)
+		if err != nil {
+			return err
+		}
+		for i, entry := range entries {
 			if seen[entry.ID] {
 				continue
 			}
 			seen[entry.ID] = true
-			no, err := strconv.Atoi(strings.TrimPrefix(string(entry.ID), "yukkuri:"))
-			if err != nil {
-				return err
-			}
-			summary := fmt.Sprintf("yukkuri/db/ss/%02d/%d/summary.txt", no/1000, no)
-			if _, err := fs.Stat(s.fs, summary); errors.Is(err, fs.ErrNotExist) {
-				if err := s.add(entry, "", nil); err != nil {
-					return err
+			summary := summaries[i]
+			if err := s.add(entry, summary.stamp, func(item *model.Item) error {
+				if summary.name == "" {
+					return nil
 				}
-				continue
-			} else if err != nil {
-				return err
-			}
-			if err := s.add(entry, summary, func(item *model.Item) error {
-				data, err := fs.ReadFile(s.fs, summary)
+				data, err := fs.ReadFile(s.fs, summary.name)
 				item.Synopsis = strings.TrimSpace(string(data))
 				return err
 			}); err != nil {
@@ -62,6 +58,37 @@ func (s *scan) yukkuri() error {
 		}
 	}
 	return nil
+}
+
+type summaryFile struct{ name, stamp string }
+
+// Overlap NFS lookups within one listing page. Only the scan owner writes SQLite.
+func (s *scan) summaries(entries []model.Item) ([]summaryFile, error) {
+	files := make([]summaryFile, len(entries))
+	var group errgroup.Group
+	group.SetLimit(8)
+	for i, entry := range entries {
+		group.Go(func() error {
+			if err := s.ctx.Err(); err != nil {
+				return err
+			}
+			no, err := strconv.Atoi(strings.TrimPrefix(string(entry.ID), "yukkuri:"))
+			if err != nil {
+				return err
+			}
+			name := fmt.Sprintf("yukkuri/db/ss/%02d/%d/summary.txt", no/1000, no)
+			stamp, err := s.fileStamp(name)
+			if errors.Is(err, fs.ErrNotExist) {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			files[i] = summaryFile{name: name, stamp: stamp}
+			return nil
+		})
+	}
+	return files, group.Wait()
 }
 
 var authorCount = regexp.MustCompile(`\([0-9]+\)$`)
