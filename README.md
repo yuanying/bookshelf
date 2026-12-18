@@ -2,7 +2,7 @@
 
 `~/shared/data/books` の本を検索・ダウンロードし、感想を残すための個人用本棚です。本人は Web から、家の住人は MCP から使います。本の原本には書き込みません。
 
-起動時に本棚を索引し、1 時間ごとに更新します。Web の認証を接続するまでは、[ADR-0006](docs/adr/0006-gate-web-access.md) に従い、サーバーは検索・詳細・手動更新に `401` を返します。起動確認用ページと `GET /healthz` は認証なしで使えます。
+起動時に本棚を索引し、1 時間ごとに更新します。[ADR-0006](docs/adr/0006-gate-web-access.md) に従い、`/api/` 全体で gated の署名と書き手を確認します。書き手の設定がない場合も `401` を返します。起動確認用ページと `GET /healthz` は認証なしで使えます。
 
 ## ローカルで動かす
 
@@ -16,6 +16,14 @@ make build
 `-books` は本棚のルートです。既定は `/books` で、環境変数は `BOOKSHELF_BOOKS` です。`-index` は SQLite の索引ファイルです。既定は `bookshelf-index.db` で、環境変数は `BOOKSHELF_INDEX` です。フラグを優先します。本棚の外にある書き込み可能なディレクトリを使ってください。索引は原本から再作成できます。
 
 [http://127.0.0.1:8080](http://127.0.0.1:8080) を開きます。`curl --fail http://127.0.0.1:8080/healthz` は `ok` を返します。別のアドレスで待ち受けるには `BOOKSHELF_LISTEN` または `-listen` を使います。両方指定した場合は `-listen` が優先されます。`./bin/bookshelf -version` でバイナリの版を表示できます。
+
+`-reviews` は感想を保存する SQLite ファイルです。既定は `bookshelf-reviews.db` で、環境変数は `BOOKSHELF_REVIEWS` です。索引とは別のファイルを本棚の外の永続領域に置き、バックアップしてください。原本から感想は復元できません。
+
+## Web の認証
+
+`books.fraction.jp` の gated Ingress で `github:yuanying` だけを許可し、本棚にも `BOOKSHELF_GATED_WRITERS=github:yuanying=yuanying` を設定します。`-gated-writers` を指定すると環境変数より優先します。値は `sub=書き手ID` の対応をカンマで区切ったものです。
+
+本棚は [gated の検証手順](https://github.com/yuanying/gated/blob/3316d85068736def6747669553cd23844579d3d3/docs/backend-assertion.md) に従います。`Gated-Assertion` の `kid` に対応する Ed25519 公開鍵を `https://auth.fraction.jp/__gated/jwks.json` から取得し、5 分間保存します。未知の `kid` による再取得は 15 秒に 1 回までです。署名、`iss` が `https://auth.fraction.jp`、`aud` が `books.fraction.jp`、発行時刻と期限、`sub` の対応を確認できなければ `401` を返します。
 
 ## 目録の JSON API
 
@@ -36,6 +44,15 @@ make build
 | `min_rating` | 評価の下限。0 でも未評価は除きます。 |
 | `sort` | 関連度順 `relevance` が既定。新しい順は `date`、高評価順は `rating` です。 |
 | `limit`、`cursor` | 1 ページ 1〜100 件、既定は 20 件。次のページでは同じ条件で `next_cursor` を `cursor` に渡します。 |
+
+## 感想の JSON API
+
+- `GET /api/items/{id}/reviews` はその項目への全員の感想を返します。
+- `GET /api/writers/{writer}/reviews` はその書き手の感想を返します。
+- `PUT /api/items/{id}/review` に `{"body":"読んだ感想"}` を送ると、自分の感想を追加または上書きし、保存した感想を返します。本文は UTF-8 で 65,536 バイトまでです。空白だけの本文や書き手などの余分なフィールドは `400`、索引にない項目は `404` です。
+- `DELETE /api/items/{id}/review` は自分の感想だけを削除して `204` を返します。元の本がなくても削除できます。
+
+一覧はログイン中の `current_writer_id` と更新の新しい順の `reviews` 配列を返します。各感想は `item_id`、`writer_id`、`body`、`updated_at` を持ちます。一覧にはさらに `item_missing` が付きます。索引から消えた項目の感想は `item_missing: true` で残り、同じパスに置いた別の本には引き継ぎません。
 
 ## 開発とリリース
 

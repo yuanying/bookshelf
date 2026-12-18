@@ -1,5 +1,7 @@
 .git
 bin
+bookshelf-index.db*
+bookshelf-reviews.db*
 dist
 web/_ui/dist
 web/_ui/node_modules

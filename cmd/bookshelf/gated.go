@@ -46,7 +46,7 @@ func webProtection(mapping string, transport http.RoundTripper) (func(http.Handl
 				writer = writers[keys.subject(r.Context(), values[0])]
 			}
 			if writer == "" {
-				writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "authentication required"})
+				unauthorized(w, r)
 				return
 			}
 			next.ServeHTTP(w, r.WithContext(reviews.WithWriter(r.Context(), writer)))

@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 
@@ -46,7 +47,7 @@ END;
 `
 
 func Open(books, filename string) (*Index, error) {
-	root, err := os.OpenRoot(books)
+	root, err := os.OpenRoot(filepath.Clean(books))
 	if err != nil {
 		return nil, err
 	}
