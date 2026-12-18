@@ -29,6 +29,7 @@ func TestAPIIsClosedWithoutWebAuthentication(t *testing.T) {
 	for _, endpoint := range []struct{ method, path string }{
 		{"GET", "/api/search"}, {"GET", "/api/items/id"}, {"POST", "/api/scan"},
 		{"GET", "/api/items/id/text"}, {"GET", "/api/text?collection=yukkuri"},
+		{"GET", "/api/items/id/download?format=zip"}, {"GET", "/api/bundle.epub?collection=yukkuri"},
 		{"GET", "/api/items/id/reviews"}, {"GET", "/api/writers/alice/reviews"},
 		{"PUT", "/api/items/id/review"}, {"DELETE", "/api/items/id/review"},
 	} {
