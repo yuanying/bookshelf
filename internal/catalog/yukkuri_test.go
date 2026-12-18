@@ -1,0 +1,79 @@
+package catalog_test
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"testing"
+
+	"github.com/yuanying/bookshelf/internal/catalog"
+	"github.com/yuanying/bookshelf/internal/model"
+)
+
+func row(no, good int, date, author string) string {
+	return fmt.Sprintf(`<tr><td><img src="/icoBadge.png"></td><td>anko%d</td>
+ <td><a>海の物語 %d</a></td><td><span>島めぐり</span><span>風景</span></td><td><span>南の島</span></td>
+ <td></td><td><a>%s</a></td><td><b>%d</b></td><td></td><td></td><td></td><td></td>
+ <td><span>3KB</span></td><td>%s</td></tr>`, no, no, author, good, date)
+}
+
+func TestYukkuriAnonymousZeroRatingAndIndependentSummary(t *testing.T) {
+	root := t.TempDir()
+	put(t, root, "yukkuri/db/raw/001.html", "<table>"+row(1234, 0, "23/01/02 23:59:59", "")+"</table>")
+	c := open(t, root)
+	if _, err := c.Scan(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	id := model.ItemID("yukkuri:1234")
+	item, err := c.GetItem(t.Context(), id)
+	if err != nil || len(item.Authors) != 0 || item.Rating == nil || *item.Rating != 0 || item.Size != "3KB" || item.Subtitle != "南の島" ||
+		!slices.Contains(item.Tags, "風景") || item.Synopsis != "" {
+		t.Fatalf("anonymous story: %+v %v", item, err)
+	}
+	summary := "yukkuri/db/ss/01/1234/summary.txt"
+	put(t, root, summary, "星空の散歩")
+	if _, err := c.Scan(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	item, err = c.GetItem(t.Context(), id)
+	if err != nil || item.Synopsis != "星空の散歩" {
+		t.Fatalf("new summary: %+v %v", item, err)
+	}
+	if err := os.Remove(filepath.Join(root, summary)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Scan(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	item, err = c.GetItem(t.Context(), id)
+	if err != nil || item.Synopsis != "" {
+		t.Fatalf("removed summary: %+v %v", item, err)
+	}
+}
+
+func TestSearchCombinesAuthorDateAndRatingAndPaginatesTies(t *testing.T) {
+	root := t.TempDir()
+	put(t, root, "yukkuri/db/raw/001.html", "<table>"+
+		row(1, 6, "23/01/02 23:59:59", "空(9)")+
+		row(2, 6, "23/01/02 00:00:00", "空(9)")+
+		row(3, 5, "23/01/02 12:00:00", "空(9)")+
+		row(4, 8, "23/01/01 23:59:59", "空(9)")+
+		row(5, 9, "23/01/03 00:00:00", "空(9)")+
+		row(6, 9, "23/01/02 12:00:00", "港")+
+		row(7, 7, "23/01/02 12:00:00", "空(9)")+"</table>")
+	c := open(t, root)
+	if _, err := c.Scan(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	p := catalog.SearchParams{Query: "島めぐり", Collection: model.CollectionYukkuri, Author: "空", MinRating: new(6), DateFrom: "2023-01-02", DateTo: "2023-01-02", Sort: "rating", Limit: 2}
+	page, err := c.Search(t.Context(), p)
+	if err != nil || len(page.Items) != 2 || page.Items[0].ID != "yukkuri:7" || page.Items[1].ID != "yukkuri:1" || page.NextCursor == "" {
+		t.Fatalf("first: %+v %v", page, err)
+	}
+	p.Cursor = page.NextCursor
+	page, err = c.Search(t.Context(), p)
+	if err != nil || len(page.Items) != 1 || page.Items[0].ID != "yukkuri:2" || page.NextCursor != "" {
+		t.Fatalf("second: %+v %v", page, err)
+	}
+}

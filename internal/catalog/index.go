@@ -165,6 +165,9 @@ func (idx *Index) Scan(ctx context.Context) (Stats, error) {
 	if err := s.narou(); err != nil {
 		return Stats{}, err
 	}
+	if err := s.yukkuri(); err != nil {
+		return Stats{}, err
+	}
 	for id := range s.old {
 		if _, err := tx.ExecContext(ctx, "DELETE FROM items WHERE id=?", id); err != nil {
 			return Stats{}, err
