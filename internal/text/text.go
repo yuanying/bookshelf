@@ -130,11 +130,12 @@ func (w *window) epub(ctx context.Context, books fs.FS, item model.Item) error {
 }
 
 func (w *window) narou(ctx context.Context, idx *catalog.Index, id model.ItemID) error {
-	dir, episodes, err := idx.NarouEpisodes(ctx, id)
+	episodes, err := idx.OpenEpisodes(ctx, id)
 	if err != nil {
 		return err
 	}
-	for batch := range slices.Chunk(episodes, 16) {
+	defer func() { _ = episodes.Close() }()
+	for batch := range slices.Chunk(episodes.List, 16) {
 		lines := make([]string, len(batch))
 		var group errgroup.Group
 		group.SetLimit(8)
@@ -143,7 +144,7 @@ func (w *window) narou(ctx context.Context, idx *catalog.Index, id model.ItemID)
 				if err := ctx.Err(); err != nil {
 					return err
 				}
-				body, err := readEpisode(idx.FS(), dir, episode)
+				body, err := readEpisode(episodes.FS, episode)
 				lines[i] = body
 				return err
 			})
@@ -158,12 +159,12 @@ func (w *window) narou(ctx context.Context, idx *catalog.Index, id model.ItemID)
 	return nil
 }
 
-func readEpisode(books fs.FS, dir string, episode catalog.Episode) (string, error) {
+func readEpisode(books fs.FS, episode catalog.Episode) (string, error) {
 	name := episode.Index + " " + cmp.Or(episode.FileSubtitle, episode.Subtitle) + ".yaml"
 	if !fs.ValidPath(name) || path.Base(name) != name {
 		return "", fs.ErrInvalid
 	}
-	data, err := fs.ReadFile(books, path.Join(dir, name))
+	data, err := fs.ReadFile(books, name)
 	if err != nil {
 		return "", err
 	}

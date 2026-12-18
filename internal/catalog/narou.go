@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"path"
 	"strings"
@@ -60,23 +61,37 @@ func readTOC(books fs.FS, toc string) (contents, error) {
 	return c, err
 }
 
-// NarouEpisodes resolves the current TOC even for works without a converted book.
-func (idx *Index) NarouEpisodes(ctx context.Context, id model.ItemID) (string, []Episode, error) {
+type Episodes struct {
+	fs.FS
+	io.Closer
+	List []Episode
+}
+
+// OpenEpisodes returns the current TOC and a filesystem rooted at 本文.
+func (idx *Index) OpenEpisodes(ctx context.Context, id model.ItemID) (*Episodes, error) {
 	var data []byte
 	if err := idx.db.QueryRowContext(ctx, "SELECT entries FROM listings WHERE path=?", novelListing).Scan(&data); err != nil {
-		return "", nil, err
+		return nil, err
 	}
 	var novels map[int]novel
 	if err := json.Unmarshal(data, &novels); err != nil {
-		return "", nil, err
+		return nil, err
 	}
 	for _, n := range novels {
-		if n.id() == id {
-			c, err := readTOC(idx.FS(), path.Join(n.dir(), "toc.yaml"))
-			return path.Join(n.dir(), "本文"), c.Subtitles, err
+		if n.id() != id {
+			continue
 		}
+		c, err := readTOC(idx.FS(), path.Join(n.dir(), "toc.yaml"))
+		if err != nil {
+			return nil, err
+		}
+		dir, err := idx.root.OpenRoot(path.Join(n.dir(), "本文"))
+		if err != nil {
+			return nil, err
+		}
+		return &Episodes{FS: dir.FS(), Closer: dir, List: c.Subtitles}, nil
 	}
-	return "", nil, fs.ErrNotExist
+	return nil, fs.ErrNotExist
 }
 
 func (s *scan) narou() error {
