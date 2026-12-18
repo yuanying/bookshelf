@@ -75,21 +75,26 @@ func readXML(book *zip.Reader, name string, target any) error {
 	return dec.Decode(target)
 }
 
+// EPUBReader opens an archive on f. The caller keeps f open while reading.
+func EPUBReader(f fs.File) (*zip.Reader, error) {
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	reader, ok := f.(io.ReaderAt)
+	if !ok {
+		return nil, errors.New("EPUB must support random access")
+	}
+	return zip.NewReader(reader, info.Size())
+}
+
 func (s *scan) epub(item *model.Item) error {
 	f, err := s.fs.Open(item.Files[0].Path)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = f.Close() }()
-	info, err := f.Stat()
-	if err != nil {
-		return err
-	}
-	reader, ok := f.(io.ReaderAt)
-	if !ok {
-		return errors.New("EPUB must support random access")
-	}
-	book, err := zip.NewReader(reader, info.Size())
+	book, err := EPUBReader(f)
 	if err != nil {
 		return err
 	}

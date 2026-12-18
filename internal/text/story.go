@@ -20,8 +20,7 @@ type Story struct {
 	Images []string
 }
 
-// ReadStory returns the original HTML fragment and local image names relative to Dir.
-func ReadStory(books fs.FS, id model.ItemID) (Story, error) {
+func readBody(books fs.FS, id model.ItemID) (Story, error) {
 	dir, err := catalog.StoryDir(id)
 	if err != nil {
 		return Story{}, err
@@ -37,8 +36,16 @@ func ReadStory(books fs.FS, id model.ItemID) (Story, error) {
 	if !utf8.Valid(body) {
 		return Story{}, errors.New("invalid UTF-8 in yukkuri story")
 	}
-	story := Story{Dir: dir, HTML: string(body)}
-	meta, err := fs.ReadFile(books, path.Join(dir, "index.yaml"))
+	return Story{Dir: dir, HTML: string(body)}, nil
+}
+
+// ReadStory returns the original HTML fragment and local image names relative to Dir.
+func ReadStory(books fs.FS, id model.ItemID) (Story, error) {
+	story, err := readBody(books, id)
+	if err != nil {
+		return Story{}, err
+	}
+	meta, err := fs.ReadFile(books, path.Join(story.Dir, "index.yaml"))
 	if errors.Is(err, fs.ErrNotExist) {
 		return story, nil
 	}

@@ -47,7 +47,34 @@ func (idx *Index) Search(ctx context.Context, p SearchParams) (Page, error) {
 	if p.Limit == 0 {
 		p.Limit = 20
 	}
-	if p.Limit < 1 || p.Limit > 100 || p.MinRating != nil && *p.MinRating < 0 {
+	return idx.search(ctx, p, 100)
+}
+
+// Stories selects one ordered set of SS for export, not a page of search results.
+func (idx *Index) Stories(ctx context.Context, p SearchParams) ([]Hit, error) {
+	const maxStories = 500
+	if p.Cursor != "" || p.Collection != "" && p.Collection != model.CollectionYukkuri {
+		return nil, ErrInvalidSearch
+	}
+	p.Collection = model.CollectionYukkuri
+	all := p.Limit == 0
+	if all {
+		p.Limit = maxStories
+	}
+	page, err := idx.search(ctx, p, maxStories)
+	if err != nil {
+		return nil, err
+	}
+	if all && page.NextCursor != "" {
+		return nil, ErrTooManyStories
+	}
+	return page.Items, nil
+}
+
+var ErrTooManyStories = errors.New("more than 500 stories; narrow the search or set a limit")
+
+func (idx *Index) search(ctx context.Context, p SearchParams, maxLimit int) (Page, error) {
+	if p.Limit < 1 || p.Limit > maxLimit || p.MinRating != nil && *p.MinRating < 0 {
 		return Page{}, ErrInvalidSearch
 	}
 	var offset int
