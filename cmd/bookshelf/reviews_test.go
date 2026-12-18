@@ -40,6 +40,49 @@ func asAlice(next http.Handler) http.Handler {
 	})
 }
 
+func TestMissingReviewsIncludeOtherWritersButNotBooksStillOnShelf(t *testing.T) {
+	root, dir := t.TempDir(), t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, "tech"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"old.pdf", "new.pdf"} {
+		if err := os.WriteFile(filepath.Join(root, "tech", name), []byte(name), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	idx, store, err := openStores(root, filepath.Join(dir, "index.db"), filepath.Join(dir, "reviews.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = idx.Close(); _ = store.Close() }()
+	if _, err := idx.Scan(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	page, err := idx.Search(t.Context(), catalog.SearchParams{})
+	if err != nil || len(page.Items) != 2 {
+		t.Fatalf("search: %+v %v", page, err)
+	}
+	for _, item := range page.Items {
+		if _, err := store.Put(reviews.WithWriter(t.Context(), "bob"), item.ID, item.Title); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Remove(filepath.Join(root, "tech", "old.pdf")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := idx.Scan(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+
+	w := httptest.NewRecorder()
+	newHandler(idx, store, asAlice).ServeHTTP(w, httptest.NewRequest("GET", "/api/reviews/missing", nil))
+	var got reviewList
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || len(got.Reviews) != 1 ||
+		got.Reviews[0].Body != "old" || !got.Reviews[0].ItemMissing || got.Reviews[0].WriterID != "bob" {
+		t.Fatalf("missing reviews: %s %v", w.Body, err)
+	}
+}
+
 func TestMyReviewIsVisibleByItemAndWriterUntilDeleted(t *testing.T) {
 	root, dir := t.TempDir(), t.TempDir()
 	if err := os.Mkdir(filepath.Join(root, "tech"), 0700); err != nil {
