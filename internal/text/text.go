@@ -95,15 +95,15 @@ func (w *window) epub(ctx context.Context, books fs.FS, item model.Item) error {
 		return err
 	}
 	defer func() { _ = f.Close() }()
-	book, err := catalog.EPUBReader(f)
+	book, err := catalog.ReadEPUB(f)
 	if err != nil {
 		return err
 	}
-	for _, part := range item.Parts {
+	for _, part := range book.Spine {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		f, err := book.Open(part.ID)
+		f, err := book.Open(part.Path)
 		if err != nil {
 			return err
 		}
@@ -119,6 +119,10 @@ func (w *window) epub(ctx context.Context, books fs.FS, item model.Item) error {
 		body, err := plain(string(data))
 		if err != nil {
 			return err
+		}
+		if part.Title != "" && body != "" && !strings.HasPrefix(body, "# ") {
+			body = strings.TrimPrefix(body, part.Title+"\n")
+			w.add("# " + part.Title + "\n")
 		}
 		w.add(body)
 	}

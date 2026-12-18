@@ -45,8 +45,11 @@ func TestEPUBRendersHeadingsParagraphsAndRubyInSpineOrder(t *testing.T) {
 	z := zip.NewWriter(&buf)
 	for name, content := range map[string]string{
 		"META-INF/container.xml": `<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>`,
-		"book.opf": `<package><manifest><item id="a" href="a.xhtml"/><item id="b" href="b.xhtml"/></manifest>
-		<spine><itemref idref="b"/><itemref idref="a"/></spine></package>`,
+		"book.opf": `<package><manifest><item id="a" href="a.xhtml"/><item id="b" href="b.xhtml"/>
+		<item id="nav" href="nav.xhtml" properties="nav"/><item id="end" href="end.xhtml"/></manifest>
+		<spine><itemref idref="b"/><itemref idref="a"/><itemref idref="end"/></spine></package>`,
+		"nav.xhtml": `<nav><a href="b.xhtml">第一章</a><a href="a.xhtml">終章</a></nav>`,
+		"end.xhtml": `<p>奥付</p>`,
 		"b.xhtml": `<html><head><title>非表示</title></head><body><h2>第<b>一</b>章</h2>
 		<p>朝の<ruby><rb>湖</rb><rp>(</rp><rt>みずうみ</rt><rp>)</rp></ruby>。</p>
 		<img alt="挿絵"/><svg><title>表紙</title></svg><script>skip()</script></body></html>`,
@@ -71,7 +74,7 @@ func TestEPUBRendersHeadingsParagraphsAndRubyInSpineOrder(t *testing.T) {
 		t.Fatal(books, err)
 	}
 	page, err := text.Item(t.Context(), idx, books.Items[0].ID, "")
-	if err != nil || page.Text != "# 第一章\n朝の湖（みずうみ）。\nthe end\n完\n" || page.NextCursor != "" {
+	if err != nil || page.Text != "# 第一章\n朝の湖（みずうみ）。\n# 終章\nthe end\n完\n奥付\n" || page.NextCursor != "" {
 		t.Fatalf("page = %+v, %v", page, err)
 	}
 }
