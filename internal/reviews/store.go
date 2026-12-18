@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"io/fs"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -102,6 +103,14 @@ func (s *Store) ByItem(ctx context.Context, id model.ItemID) ([]Entry, error) {
 
 func (s *Store) ByWriter(ctx context.Context, writer model.WriterID) ([]Entry, error) {
 	return s.list(ctx, "writer_id=?", string(writer))
+}
+
+func (s *Store) Missing(ctx context.Context) ([]Entry, error) {
+	entries, err := s.list(ctx, "writer_id<>?", "")
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(entries, func(e Entry) bool { return !e.ItemMissing }), nil
 }
 
 func (s *Store) list(ctx context.Context, filter, value string) ([]Entry, error) {
