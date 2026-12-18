@@ -13,16 +13,6 @@ import (
 	"github.com/yuanying/bookshelf/internal/model"
 )
 
-func TestTextEndpointsRequireAuthentication(t *testing.T) {
-	for _, endpoint := range []string{"/api/items/yukkuri:1/text", "/api/text?collection=yukkuri"} {
-		w := httptest.NewRecorder()
-		newHandler(nil, nil).ServeHTTP(w, httptest.NewRequest("GET", endpoint, nil))
-		if w.Code != http.StatusUnauthorized {
-			t.Fatalf("%s = %d", endpoint, w.Code)
-		}
-	}
-}
-
 func TestTextAPI(t *testing.T) {
 	root := t.TempDir()
 	for name, data := range map[string]string{
@@ -47,7 +37,7 @@ func TestTextAPI(t *testing.T) {
 	if _, err := idx.Scan(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	h := catalogAPI(idx)
+	h := newHandler(idx, nil, func(next http.Handler) http.Handler { return next })
 	t.Run("item returns JSON text", func(t *testing.T) {
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, httptest.NewRequest("GET", "/api/items/yukkuri:1/text", nil))

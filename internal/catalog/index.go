@@ -9,14 +9,13 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 
 	"github.com/yuanying/bookshelf/internal/model"
-	_ "modernc.org/sqlite"
+	"github.com/yuanying/bookshelf/internal/storage"
 )
 
 type Index struct {
@@ -48,54 +47,16 @@ END;
 `
 
 func Open(books, filename string) (*Index, error) {
-	root, err := filepath.Abs(books)
+	root, err := os.OpenRoot(filepath.Clean(books))
 	if err != nil {
 		return nil, err
 	}
-	root, err = filepath.EvalSymlinks(root)
+	db, err := storage.Open(books, filename, schema)
 	if err != nil {
+		_ = root.Close()
 		return nil, err
 	}
-	file, err := filepath.Abs(filename)
-	if err != nil {
-		return nil, err
-	}
-	dir, err := filepath.EvalSymlinks(filepath.Dir(file))
-	if err != nil {
-		return nil, err
-	}
-	file = filepath.Join(dir, filepath.Base(file))
-	if rel, err := filepath.Rel(root, file); err != nil || filepath.IsLocal(rel) {
-		return nil, errors.New("index must be outside the books root")
-	}
-	if info, err := os.Lstat(file); err == nil && !info.Mode().IsRegular() {
-		return nil, errors.New("index must be a regular file")
-	}
-	r, err := os.OpenRoot(root)
-	if err != nil {
-		return nil, err
-	}
-	f, err := os.OpenFile(file, os.O_CREATE|os.O_RDWR, 0600)
-	if err != nil {
-		_ = r.Close()
-		return nil, err
-	}
-	if err := f.Close(); err != nil {
-		_ = r.Close()
-		return nil, err
-	}
-	u := url.URL{Scheme: "file", Path: filepath.ToSlash(file)}
-	db, err := sql.Open("sqlite", u.String())
-	if err != nil {
-		_ = r.Close()
-		return nil, err
-	}
-	idx := &Index{root: r, db: db}
-	if _, err := db.Exec(schema); err != nil {
-		_ = idx.Close()
-		return nil, err
-	}
-	return idx, nil
+	return &Index{root: root, db: db}, nil
 }
 
 // FS exposes the read-only bookshelf, confined to the catalog root.
@@ -115,6 +76,28 @@ func (idx *Index) GetItem(ctx context.Context, id model.ItemID) (model.Item, err
 	}
 	err = json.Unmarshal(doc, &item)
 	return item, err
+}
+
+// ExistingItems checks a batch of IDs without loading their metadata or tables of contents.
+func (idx *Index) ExistingItems(ctx context.Context, ids []model.ItemID) (map[model.ItemID]bool, error) {
+	data, err := json.Marshal(ids)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := idx.db.QueryContext(ctx, "SELECT id FROM items WHERE id IN (SELECT value FROM json_each(?))", string(data))
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	found := make(map[model.ItemID]bool, len(ids))
+	for rows.Next() {
+		var id model.ItemID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		found[id] = true
+	}
+	return found, rows.Err()
 }
 
 type Stats struct {

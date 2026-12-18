@@ -11,11 +11,11 @@ import (
 
 	"github.com/yuanying/bookshelf/internal/catalog"
 	"github.com/yuanying/bookshelf/internal/model"
+	"github.com/yuanying/bookshelf/internal/reviews"
 	"github.com/yuanying/bookshelf/internal/text"
 )
 
-func catalogAPI(idx *catalog.Index) http.Handler {
-	mux := http.NewServeMux()
+func registerCatalog(mux *http.ServeMux, idx *catalog.Index) {
 	mux.HandleFunc("GET /api/search", func(w http.ResponseWriter, r *http.Request) {
 		p, err := searchParams(r.URL.RawQuery)
 		if err != nil {
@@ -29,29 +29,10 @@ func catalogAPI(idx *catalog.Index) http.Handler {
 		item, err := idx.GetItem(r.Context(), model.ItemID(r.PathValue("id")))
 		respond(w, item, err)
 	})
-	mux.HandleFunc("GET /api/items/{id}/text", func(w http.ResponseWriter, r *http.Request) {
-		q, err := url.ParseQuery(r.URL.RawQuery)
-		if err != nil {
-			respond(w, nil, text.ErrInvalidCursor)
-			return
-		}
-		page, err := text.Item(r.Context(), idx, model.ItemID(r.PathValue("id")), q.Get("cursor"))
-		respond(w, page, err)
-	})
-	mux.HandleFunc("GET /api/text", func(w http.ResponseWriter, r *http.Request) {
-		p, err := searchParams(r.URL.RawQuery)
-		if err != nil {
-			respond(w, nil, err)
-			return
-		}
-		page, err := text.Search(r.Context(), idx, p)
-		respond(w, page, err)
-	})
 	mux.HandleFunc("POST /api/scan", func(w http.ResponseWriter, r *http.Request) {
 		stats, err := idx.Scan(r.Context())
 		respond(w, stats, err)
 	})
-	return mux
 }
 
 func searchParams(raw string) (catalog.SearchParams, error) {
@@ -91,13 +72,17 @@ func respond(w http.ResponseWriter, value any, err error) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": catalog.ErrTooManyStories.Error()})
 	case errors.Is(err, text.ErrUnsupported):
 		writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": text.ErrUnsupported.Error()})
+	case errors.Is(err, reviews.ErrInvalidBody):
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid review body"})
+	case errors.Is(err, reviews.ErrNoWriter):
+		unauthorized(w, nil)
 	case errors.Is(err, catalog.ErrScanning):
 		writeJSON(w, http.StatusConflict, map[string]string{"error": "scan in progress"})
 	case errors.Is(err, fs.ErrNotExist):
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
 	default:
-		log.Printf("catalog: %v", err)
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "catalog error"})
+		log.Printf("api: %v", err)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
 	}
 }
 
