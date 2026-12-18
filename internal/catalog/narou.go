@@ -1,0 +1,90 @@
+package catalog
+
+import (
+	"errors"
+	"fmt"
+	"io/fs"
+	"path"
+	"strings"
+
+	"github.com/yuanying/bookshelf/internal/model"
+	"go.yaml.in/yaml/v3"
+)
+
+type novel struct {
+	Title     string
+	Author    string
+	Site      string `yaml:"sitename"`
+	Folder    string `yaml:"file_title"`
+	FirstPost string `yaml:"general_firstup"`
+	Tags      []string
+}
+
+func parseNovels(data []byte) (map[int]novel, error) {
+	var novels map[int]novel
+	err := yaml.Unmarshal(data, &novels)
+	return novels, err
+}
+
+func (s *scan) narou() error {
+	novels, err := listing(s, "narou/.narou/database.yaml", parseNovels)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	for _, novel := range novels {
+		for _, name := range []string{novel.Site, novel.Folder} {
+			if !fs.ValidPath(name) || path.Base(name) != name || ignored(name) {
+				return errors.New("invalid narou directory")
+			}
+		}
+		code, _, _ := strings.Cut(novel.Folder, " ")
+		item := model.Item{
+			ID: model.ItemID(fmt.Sprintf("narou:%s:%s", novel.Site, code)), Collection: model.CollectionNarou,
+			Title: novel.Title, Authors: []string{novel.Author}, Date: publicationDate(novel.FirstPost), Tags: novel.Tags,
+		}
+		dir := path.Join("narou/小説データ", novel.Site, novel.Folder)
+		entries, err := fs.ReadDir(s.fs, dir)
+		if err != nil {
+			return err
+		}
+		for _, entry := range entries {
+			name := entry.Name()
+			if !entry.Type().IsRegular() || !strings.HasPrefix(name, "[") || !strings.Contains(name, "]") {
+				continue
+			}
+			format := model.Format(strings.ToLower(strings.TrimPrefix(path.Ext(name), ".")))
+			if format == model.FormatEPUB || format == model.FormatMOBI {
+				item.Files = append(item.Files, model.File{Format: format, Path: path.Join(dir, name)})
+			}
+		}
+		toc := path.Join(dir, "toc.yaml")
+		stamp, err := s.fileStamp(toc)
+		if err != nil {
+			return err
+		}
+		if err := s.add(item, stamp, func(it *model.Item) error {
+			data, err := fs.ReadFile(s.fs, toc)
+			if err != nil {
+				return err
+			}
+			var contents struct {
+				Story     string
+				Subtitles []struct{ Index, Subtitle string }
+			}
+			if err := yaml.Unmarshal(data, &contents); err != nil {
+				return err
+			}
+			it.Synopsis = contents.Story
+			for _, episode := range contents.Subtitles {
+				it.Parts = append(it.Parts, model.Part{ID: episode.Index, Title: episode.Subtitle})
+			}
+			return nil
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
+}

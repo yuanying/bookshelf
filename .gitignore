@@ -1,4 +1,5 @@
 /bin/
+/bookshelf-index.db*
 /dist/
 /web/_ui/dist/
 /web/_ui/node_modules/
