@@ -1,7 +1,8 @@
 import { render } from "preact";
+import { useState } from "preact/hooks";
 import { item, itemURL, useRequest } from "./api";
 import { Reviews } from "./reviews";
-import { Metadata, searchParams, Shelf } from "./shelf";
+import { firstPage, Metadata, searchParams, Shelf } from "./shelf";
 import "./style.css";
 
 function Book({ id }: { id: string }) {
@@ -44,7 +45,13 @@ function Book({ id }: { id: string }) {
 
 function App() {
   const params = new URLSearchParams(location.search);
-  const search = searchParams(params);
+  const [search, setSearch] = useState(() => searchParams(params));
+  function resetPage() {
+    if (!search.has("cursor")) return;
+    const first = firstPage(search);
+    history.replaceState(null, "", "/?" + first);
+    setSearch(first);
+  }
   const id = params.get("item");
   const missing = params.has("missing");
   return (
@@ -66,7 +73,7 @@ function App() {
             </ol></nav>
             {missing ? <><h1>本が見つからない感想</h1><Reviews /></> : id && <Book id={id} />}
           </div>
-        ) : <Shelf search={search} />}
+        ) : <Shelf search={search} onFirstPage={resetPage} />}
       </main>
     </>
   );

@@ -1,6 +1,35 @@
 import { readFile } from "node:fs/promises";
 import { expect, test } from "@playwright/test";
 
+test("検索結果を縦一列のリストと横に並ぶアイコンに切り替えられる", async ({ page }) => {
+  await page.goto("/");
+  const books = page.getByRole("listitem");
+  const top = (index: number) => books.nth(index).evaluate(el => el.getBoundingClientRect().top);
+  await page.getByRole("button", { name: "リスト" }).click();
+  expect(await top(1)).toBeGreaterThan(await top(0));
+  await page.getByRole("button", { name: "アイコン" }).click();
+  expect(await top(1)).toBe(await top(0));
+});
+
+test("途中で表示件数を変えると絞り込みを保って先頭から指定件数を取得する", async ({ page }) => {
+  await page.goto("/?collection=yukkuri&cursor=2");
+  await expect(page.getByRole("listitem")).toHaveCount(4);
+  const pending = page.waitForResponse("**/api/search?*");
+  await page.getByLabel("表示件数").selectOption("50");
+  expect(new URL((await pending).url()).searchParams.get("limit")).toBe("50");
+  await expect(page.getByRole("listitem")).toHaveCount(6);
+  await expect(page).toHaveURL("/?collection=yukkuri");
+});
+
+test("本棚を開き直すと表示形式と表示件数が復元される", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "リスト" }).click();
+  await page.getByLabel("表示件数").selectOption("100");
+  await page.reload();
+  await expect(page.getByRole("button", { name: "リスト", pressed: true })).toBeVisible();
+  await expect(page.getByLabel("表示件数")).toHaveValue("100");
+});
+
 test("検索結果から本を開き、他の人の感想を残して自分の感想を編集・削除できる", async ({ page }) => {
   await page.goto("/");
   await page.getByRole("searchbox").fill("月の庭");
