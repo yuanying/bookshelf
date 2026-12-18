@@ -36,8 +36,9 @@ lint: fmt-check web ## Run golangci-lint and TypeScript type checking.
 	$(GO) tool golangci-lint run ./...
 	npm --prefix $(UI) run typecheck
 
-test: web ## Run Go unit tests.
+test: web ## Run Go and Web unit tests.
 	$(GO) test ./...
+	npm --prefix $(UI) test
 
 tidy: ## Tidy go.mod and go.sum.
 	$(GO) mod tidy

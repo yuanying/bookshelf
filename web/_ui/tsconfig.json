@@ -1,6 +1,7 @@
 {
   "compilerOptions": {
     "target": "ES2022",
+    "types": ["node", "vite/client"],
     "module": "ESNext",
     "moduleResolution": "Bundler",
     "jsx": "react-jsx",
@@ -8,5 +9,5 @@
     "strict": true,
     "noEmit": true
   },
-  "include": ["src"]
+  "include": ["src", "e2e"]
 }
