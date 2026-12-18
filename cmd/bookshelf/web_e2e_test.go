@@ -73,7 +73,7 @@ subtitles:
 		t.Fatal(err)
 	}
 
-	server := &http.Server{Addr: "127.0.0.1:19385", Handler: newHandler(idx, store, asAlice), ReadHeaderTimeout: 5 * time.Second}
+	server := &http.Server{Addr: "127.0.0.1:19385", Handler: newHandler(idx, store, protection{web: asAlice}), ReadHeaderTimeout: 5 * time.Second}
 	ctx, stop := signal.NotifyContext(t.Context(), syscall.SIGTERM)
 	defer stop()
 	go func() {

@@ -22,36 +22,55 @@ const (
 	gatedAudience = "books.fraction.jp"
 )
 
-func webProtection(mapping string, transport http.RoundTripper) (func(http.Handler) http.Handler, error) {
-	if mapping == "" {
-		return nil, nil
-	}
-	writers := make(map[string]model.WriterID)
-	for pair := range strings.SplitSeq(mapping, ",") {
-		sub, writer, ok := strings.Cut(pair, "=")
-		if !ok || sub == "" || writer == "" || strings.ContainsAny(pair, " \t\r\n") || strings.Contains(writer, "=") || writers[sub] != "" {
-			return nil, errors.New("gated writers must be unique subject=writer pairs separated by commas")
-		}
-		writers[sub] = model.WriterID(writer)
+type protection struct {
+	web, mcp func(http.Handler) http.Handler
+}
+
+func gatedProtection(mapping, relay string, transport http.RoundTripper) (protection, error) {
+	var protect protection
+	if relay != "" && (!strings.HasPrefix(relay, "system:serviceaccount:") || strings.ContainsAny(relay, " \t\r\n")) {
+		return protect, errors.New("MCP requires the relay ServiceAccount username")
 	}
 	keys := &gatedKeys{client: &http.Client{
 		Transport:     transport,
 		Timeout:       5 * time.Second,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}}
-	return func(next http.Handler) http.Handler {
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			var writer model.WriterID
-			if values := r.Header.Values("Gated-Assertion"); len(values) == 1 {
-				writer = writers[keys.subject(r.Context(), values[0])]
+	if mapping != "" {
+		writers := make(map[string]model.WriterID)
+		for pair := range strings.SplitSeq(mapping, ",") {
+			sub, writer, ok := strings.Cut(pair, "=")
+			if !ok || sub == "" || writer == "" || strings.ContainsAny(pair, " \t\r\n") || strings.Contains(writer, "=") || writers[sub] != "" {
+				return protect, errors.New("gated writers must be unique subject=writer pairs separated by commas")
 			}
-			if writer == "" {
-				unauthorized(w, r)
-				return
+			if sub == relay {
+				return protect, errors.New("the MCP relay cannot be a gated writer")
 			}
-			next.ServeHTTP(w, r.WithContext(reviews.WithWriter(r.Context(), writer)))
-		})
-	}, nil
+			writers[sub] = model.WriterID(writer)
+		}
+		protect.web = func(next http.Handler) http.Handler {
+			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				writer := writers[keys.subject(r)]
+				if writer == "" {
+					unauthorized(w, r)
+					return
+				}
+				next.ServeHTTP(w, r.WithContext(reviews.WithWriter(r.Context(), writer)))
+			})
+		}
+	}
+	if relay != "" {
+		protect.mcp = func(next http.Handler) http.Handler {
+			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if keys.subject(r) != relay {
+					unauthorized(w, r)
+					return
+				}
+				next.ServeHTTP(w, r)
+			})
+		}
+	}
+	return protect, nil
 }
 
 type gatedKeys struct {
@@ -62,8 +81,12 @@ type gatedKeys struct {
 	nextRefresh time.Time
 }
 
-func (g *gatedKeys) subject(ctx context.Context, assertion string) string {
-	jws, err := jose.ParseSignedCompact(assertion, []jose.SignatureAlgorithm{jose.EdDSA})
+func (g *gatedKeys) subject(r *http.Request) string {
+	values := r.Header.Values("Gated-Assertion")
+	if len(values) != 1 {
+		return ""
+	}
+	jws, err := jose.ParseSignedCompact(values[0], []jose.SignatureAlgorithm{jose.EdDSA})
 	if err != nil {
 		return ""
 	}
@@ -71,7 +94,7 @@ func (g *gatedKeys) subject(ctx context.Context, assertion string) string {
 	if h.ExtraHeaders[jose.HeaderType] != "gated-assertion+jwt" || h.KeyID == "" {
 		return ""
 	}
-	key := g.lookup(ctx, h.KeyID)
+	key := g.lookup(r.Context(), h.KeyID)
 	if key == nil {
 		return ""
 	}

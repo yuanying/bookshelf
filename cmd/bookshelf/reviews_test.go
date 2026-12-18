@@ -24,7 +24,7 @@ func TestRefuseDisposableIndexAsReviewStore(t *testing.T) {
 }
 
 func TestReviewAPIRejectsWriterAndTrailingInput(t *testing.T) {
-	h := newHandler(nil, nil, asAlice)
+	h := newHandler(nil, nil, protection{web: asAlice})
 	for _, body := range []string{`{"body":"x","writer_id":"bob"}`, `{"body":"x"}{"writer_id":"bob"}`} {
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, httptest.NewRequest("PUT", "/api/items/id/review", strings.NewReader(body)))
@@ -75,7 +75,7 @@ func TestMissingReviewsIncludeOtherWritersButNotBooksStillOnShelf(t *testing.T) 
 	}
 
 	w := httptest.NewRecorder()
-	newHandler(idx, store, asAlice).ServeHTTP(w, httptest.NewRequest("GET", "/api/reviews/missing", nil))
+	newHandler(idx, store, protection{web: asAlice}).ServeHTTP(w, httptest.NewRequest("GET", "/api/reviews/missing", nil))
 	var got reviewList
 	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || len(got.Reviews) != 1 ||
 		got.Reviews[0].Body != "old" || !got.Reviews[0].ItemMissing || got.Reviews[0].WriterID != "bob" {
@@ -104,7 +104,7 @@ func TestMyReviewIsVisibleByItemAndWriterUntilDeleted(t *testing.T) {
 		t.Fatalf("search: %+v %v", page, err)
 	}
 	id := string(page.Items[0].ID)
-	h := newHandler(idx, store, asAlice)
+	h := newHandler(idx, store, protection{web: asAlice})
 	path := "/api/items/" + id + "/review"
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, httptest.NewRequest("PUT", path, strings.NewReader(`{"body":"読んだ"}`)))

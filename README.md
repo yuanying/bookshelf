@@ -21,7 +21,7 @@ make build
 
 ## Web の認証
 
-`books.fraction.jp` の gated Ingress で `github:yuanying` だけを許可し、本棚にも `BOOKSHELF_GATED_WRITERS=github:yuanying=yuanying` を設定します。`-gated-writers` を指定すると環境変数より優先します。値は `sub=書き手ID` の対応をカンマで区切ったものです。
+`books.fraction.jp` の gated Ingress で Web の利用を `github:yuanying` だけに許可し、本棚にも `BOOKSHELF_GATED_WRITERS=github:yuanying=yuanying` を設定します。`-gated-writers` を指定すると環境変数より優先します。値は `sub=書き手ID` の対応をカンマで区切ったものです。
 
 本棚は [gated の検証手順](https://github.com/yuanying/gated/blob/3316d85068736def6747669553cd23844579d3d3/docs/backend-assertion.md) に従います。`Gated-Assertion` の `kid` に対応する Ed25519 公開鍵を `https://auth.fraction.jp/__gated/jwks.json` から取得し、5 分間保存します。未知の `kid` による再取得は 15 秒に 1 回までです。署名、`iss` が `https://auth.fraction.jp`、`aud` が `books.fraction.jp`、発行時刻と期限、`sub` の対応を確認できなければ `401` を返します。
 
@@ -71,19 +71,15 @@ make build
 
 ## 書斎の MCP
 
-Web とは別のポートで Streamable HTTP の `/mcp` を提供します。既定では無効です。Kubernetes 内で次の値を設定してください。フラグは環境変数より優先します。
+Web と同じポートで Streamable HTTP の `https://books.fraction.jp/mcp` を提供します。次の設定で有効にします。
 
-| 環境変数 | フラグ | 設定例 |
-| --- | --- | --- |
-| `BOOKSHELF_MCP_LISTEN` | `-mcp-listen` | `:8081` |
-| `BOOKSHELF_MCP_AUDIENCE` | `-mcp-audience` | `bookshelf` |
-| `BOOKSHELF_MCP_SUBJECT` | `-mcp-subject` | `system:serviceaccount:natsumi:mcp-relay` |
+1. 本棚に `BOOKSHELF_MCP_SUBJECT=system:serviceaccount:natsumi:mcp-relay` を設定します。`-mcp-subject` を指定すると環境変数より優先します。空なら MCP は無効です。中継の ServiceAccount を `BOOKSHELF_GATED_WRITERS` にも指定すると起動できません。
+2. gated で中継の ServiceAccount に許可するのは `books.fraction.jp` の `/mcp` だけです。専用の NetworkRole に `paths: ["/mcp"]` と `methods: ["POST"]` を指定し、NetworkRoleBinding で中継に割り当てます。トークンは gated 全体で認証に使えるため、この ServiceAccount に別の NetworkRoleBinding を追加しないでください。
+3. [mcp-relay の内部サービス](https://github.com/yuanying/mcp-relay/blob/v0.1.4/README.md#内部サービス本棚) に `url` として `https://books.fraction.jp/mcp` を指定します。中継の Pod に gated 向けのトークンを投影し、`token_file` にそのパスを指定します。例にある本棚専用の audience ではなく `https://auth.fraction.jp` を使います。公開証明書を検証するので `ca_file` は不要です。
 
-本棚の ServiceAccount にクラスタ全体で `authentication.k8s.io` の `tokenreviews` を `create` する権限を付けます。本棚は Pod にマウントされた CA と ServiceAccount トークンで Kubernetes API に接続します。すべての要求で中継の Bearer トークンを TokenReview にかけ、認証済みの audience と主体が設定に一致しなければ `401` を返します。
+gated が中継の Bearer トークンを TokenReview で確認します。本棚に TokenReview の権限は不要です。本棚はすべての MCP 要求で [Web と同じ署名検証](#web-の認証) を行います。`Gated-Assertion` の `sub` が中継の主体と一致しない場合は、本人でも `401` を返します。
 
-[mcp-relay の内部サービス](https://github.com/yuanying/mcp-relay/blob/v0.1.4/README.md#内部サービス本棚) に本棚を登録し、中継に本棚専用の audience のトークンを投影します。MCP のポートは内部 Service だけに公開し、Web の Ingress には載せません。本棚の待ち受けは HTTP です。トークンと本文を守るため、TLS 終端などで通信経路を保護してから接続してください。
-
-初期化と一覧取得には中継の認証だけが必要です。道具を使うときは [ADR-0005](docs/adr/0005-serve-mcp-in-study.md) に従い、`Kutara-Room: study` と `Kutara-Resident` の住人 ID も確認します。
+初期化と一覧取得には中継の認証だけが必要です。道具を使うときは [ADR-0005](docs/adr/0005-serve-mcp-in-study.md) に従い、中継が渡す `Kutara-Room: study` と `Kutara-Resident` の住人 ID も確認します。
 
 - `search` は目録と同じ検索条件で本を探します。`get_item` は検索結果の `id` から詳細を返します。
 - `get_text` は `id` または yukkuri の検索条件を受け取ります。`next_cursor` がなくなるまで同じ条件で `cursor` に続きを指定し、各ページの `text` を順につなぎます。

@@ -13,7 +13,7 @@ import (
 
 func TestHealthzReportsAlive(t *testing.T) {
 	response := httptest.NewRecorder()
-	newHandler(nil, nil, nil).ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/healthz", nil))
+	newHandler(nil, nil, protection{}).ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/healthz", nil))
 
 	if response.Code != http.StatusOK || response.Body.String() != "ok\n" {
 		t.Fatalf("GET /healthz = %d %q, want 200 and %q", response.Code, response.Body.String(), "ok\n")
@@ -21,7 +21,7 @@ func TestHealthzReportsAlive(t *testing.T) {
 }
 
 func TestAPIIsClosedWithoutWebAuthentication(t *testing.T) {
-	protect, err := webProtection("", nil)
+	protect, err := gatedProtection("", "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -54,7 +54,7 @@ func TestManualScanMakesSearchResultAvailableByID(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = index.Close() }()
-	h := newHandler(index, nil, func(next http.Handler) http.Handler { return next })
+	h := newHandler(index, nil, protection{web: func(next http.Handler) http.Handler { return next }})
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, httptest.NewRequest("POST", "/api/scan", nil))
 	if w.Code != http.StatusOK {
@@ -78,7 +78,7 @@ func TestManualScanMakesSearchResultAvailableByID(t *testing.T) {
 }
 
 func TestSearchRejectsInvalidFilters(t *testing.T) {
-	h := newHandler(nil, nil, func(next http.Handler) http.Handler { return next })
+	h := newHandler(nil, nil, protection{web: func(next http.Handler) http.Handler { return next }})
 	for _, query := range []string{"limit=0", "limit=101", "min_rating=bad", "date_to=2026-02-30", "date_from=2026-02-01&date_to=2026-01-31", "sort=missing", "collection=refs", "cursor=-1"} {
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, httptest.NewRequest("GET", "/api/search?"+query, nil))
