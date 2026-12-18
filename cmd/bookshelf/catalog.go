@@ -11,6 +11,7 @@ import (
 
 	"github.com/yuanying/bookshelf/internal/catalog"
 	"github.com/yuanying/bookshelf/internal/model"
+	"github.com/yuanying/bookshelf/internal/text"
 )
 
 func catalogAPI(idx *catalog.Index) http.Handler {
@@ -27,6 +28,24 @@ func catalogAPI(idx *catalog.Index) http.Handler {
 	mux.HandleFunc("GET /api/items/{id}", func(w http.ResponseWriter, r *http.Request) {
 		item, err := idx.GetItem(r.Context(), model.ItemID(r.PathValue("id")))
 		respond(w, item, err)
+	})
+	mux.HandleFunc("GET /api/items/{id}/text", func(w http.ResponseWriter, r *http.Request) {
+		q, err := url.ParseQuery(r.URL.RawQuery)
+		if err != nil {
+			respond(w, nil, text.ErrInvalidCursor)
+			return
+		}
+		page, err := text.Item(r.Context(), idx, model.ItemID(r.PathValue("id")), q.Get("cursor"))
+		respond(w, page, err)
+	})
+	mux.HandleFunc("GET /api/text", func(w http.ResponseWriter, r *http.Request) {
+		p, err := searchParams(r.URL.RawQuery)
+		if err != nil {
+			respond(w, nil, err)
+			return
+		}
+		page, err := text.Search(r.Context(), idx, p)
+		respond(w, page, err)
 	})
 	mux.HandleFunc("POST /api/scan", func(w http.ResponseWriter, r *http.Request) {
 		stats, err := idx.Scan(r.Context())
@@ -66,6 +85,12 @@ func respond(w http.ResponseWriter, value any, err error) {
 		writeJSON(w, http.StatusOK, value)
 	case errors.Is(err, catalog.ErrInvalidSearch):
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid search"})
+	case errors.Is(err, text.ErrInvalidCursor):
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": text.ErrInvalidCursor.Error()})
+	case errors.Is(err, catalog.ErrTooManyStories):
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": catalog.ErrTooManyStories.Error()})
+	case errors.Is(err, text.ErrUnsupported):
+		writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": text.ErrUnsupported.Error()})
 	case errors.Is(err, catalog.ErrScanning):
 		writeJSON(w, http.StatusConflict, map[string]string{"error": "scan in progress"})
 	case errors.Is(err, fs.ErrNotExist):
