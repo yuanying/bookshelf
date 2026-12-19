@@ -24,7 +24,7 @@ func sampleEPUB(t *testing.T) string {
 func epubWithMetadata(t *testing.T, metadata string) string {
 	t.Helper()
 	return epubArchive(t, metadata, `<html xmlns:epub="urn:epub"><nav epub:type="landmarks"><a href="pkg/front.xhtml">扉</a></nav>
-<nav epub:type="toc"><a href="pkg/a.xhtml">後</a><a href="pkg/b.xhtml#p">先</a><a href="pkg/b.xhtml#q">続き</a></nav></html>`)
+<nav epub:type="toc"><a href="pkg/a.xhtml">後</a><a href="pkg/b.xhtml#p">先</a><a href="pkg/b.xhtml#%E7%B6%9A">続き</a></nav></html>`)
 }
 
 func epubArchive(t *testing.T, metadata, nav string) string {
@@ -183,7 +183,7 @@ func TestNestedEPUBUsesOPFAndNavRatherThanSpineOrder(t *testing.T) {
 	item, err := c.GetItem(t.Context(), page.Items[0].ID)
 	if err != nil || item.Title != "架空の旅" || !slices.Equal(item.Authors, []string{"山の人", "空の人"}) ||
 		item.Publisher != "雲社" || item.Date == nil || item.Date.Day() != 3 || !slices.Contains(item.Identifiers, "urn:asin:B000000000") ||
-		item.Cover != "OPS/front.jpg" || !slices.Equal(item.Parts, []model.Part{{ID: "OPS/pkg/a.xhtml", Title: "後"}, {ID: "OPS/pkg/b.xhtml#p", Title: "先"}, {ID: "OPS/pkg/b.xhtml#q", Title: "続き"}}) ||
+		item.Cover != "OPS/front.jpg" || !slices.Equal(item.Parts, []model.Part{{ID: "OPS/pkg/a.xhtml", Title: "後"}, {ID: "OPS/pkg/b.xhtml#p", Title: "先"}, {ID: "OPS/pkg/b.xhtml#続", Title: "続き"}}) ||
 		len(item.Files) != 2 || item.Files[1].Format != model.FormatMOBI {
 		t.Fatalf("EPUB detail: %+v %v", item, err)
 	}

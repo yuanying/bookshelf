@@ -53,15 +53,20 @@ func publicationDate(value string) *time.Time {
 }
 
 func archivePath(base, href string) string {
+	file, _ := archiveReference(base, href)
+	return file
+}
+
+func archiveReference(base, href string) (string, string) {
 	u, err := url.Parse(href)
 	if err != nil || u.IsAbs() || u.Host != "" || u.Path == "" || path.IsAbs(u.Path) {
-		return ""
+		return "", ""
 	}
 	name := path.Join(path.Dir(base), u.Path)
 	if !fs.ValidPath(name) {
-		return ""
+		return "", ""
 	}
-	return name
+	return name, u.Fragment
 }
 
 func readXML(book *zip.Reader, name string, target any) error {
@@ -148,13 +153,13 @@ func ReadEPUB(f fs.File) (*EPUB, error) {
 			continue
 		}
 		for _, link := range doc.Links {
-			file := archivePath(toc, link.Href)
+			file, fragment := archiveReference(toc, link.Href)
 			title := strings.TrimSpace(link.Title)
 			if file == "" || title == "" {
 				continue
 			}
 			href := file
-			if _, fragment, ok := strings.Cut(link.Href, "#"); ok {
+			if fragment != "" {
 				href += "#" + fragment
 			}
 			epub.toc = append(epub.toc, model.Part{ID: href, Title: title})
