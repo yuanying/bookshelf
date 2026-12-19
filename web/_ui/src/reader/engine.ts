@@ -170,7 +170,14 @@ export async function openView(stage: HTMLElement, file: Blob, prefs: ReaderPref
     doc.addEventListener("wheel", async event => {
       if (event.ctrlKey) return;
       event.preventDefault();
-      wheel += event.deltaY + event.deltaX;
+      const { deltaX, deltaY } = event;
+      if (Math.abs(deltaX) > Math.abs(deltaY)) {
+        // The EPUB's spine direction stays fixed when the reader switches to horizontal text.
+        const rightBound = getComputedStyle(doc.body).writingMode === "vertical-rl";
+        wheel += rightBound ? -deltaX : deltaX;
+      } else {
+        wheel += deltaY;
+      }
       if (turning || Math.abs(wheel) < 30) return;
       turning = true;
       const delta = wheel;

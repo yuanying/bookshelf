@@ -103,6 +103,16 @@ test("名前を付けたしおりが本の詳細に並び、そこから挟ん�
   expect(await position(page)).toBe(marked);
 });
 
+test("右綴じの本で左へスクロールすると次のページに進む", async ({ page }) => {
+  await page.goto(voyage);
+  await bookFrame(page);
+  const before = await position(page);
+  const { width, height } = page.viewportSize()!;
+  await page.mouse.move(width / 2, height / 2);
+  await page.mouse.wheel(-200, 0);
+  await expect.poll(() => position(page)).toBeGreaterThan(before);
+});
+
 test("横書きに切り替えた組み方は、開き直しても保たれる", async ({ page }) => {
   await page.goto(voyage);
   await bookFrame(page);
