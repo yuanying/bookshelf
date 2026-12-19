@@ -130,7 +130,7 @@ func serveCover(w http.ResponseWriter, r *http.Request, idx *catalog.Index, cach
 			if err != nil {
 				return nil, err
 			}
-			small := shrink(original, width)
+			small := shrink(original, width, 0)
 			if small == nil {
 				return nil, fs.ErrNotExist
 			}
@@ -153,9 +153,7 @@ func serveCover(w http.ResponseWriter, r *http.Request, idx *catalog.Index, cach
 	http.ServeContent(w, r, "", info.ModTime(), bytes.NewReader(data))
 }
 
-// shrink returns a JPEG no wider than width. An image that is already small
-// enough, or that Go cannot decode (SVG, WebP), is returned as it is.
-func shrink(original []byte, width int) []byte {
+func shrink(original []byte, width, maxHeight int) []byte {
 	config, _, err := image.DecodeConfig(bytes.NewReader(original))
 	if err != nil {
 		return original
@@ -163,7 +161,7 @@ func shrink(original []byte, width int) []byte {
 	if config.Width <= 0 || config.Height <= 0 || int64(config.Width)*int64(config.Height) > 24_000_000 {
 		return nil
 	}
-	if config.Width <= width {
+	if config.Width <= width && (maxHeight == 0 || config.Height <= maxHeight) {
 		return original
 	}
 	decoded, _, err := image.Decode(bytes.NewReader(original))
@@ -175,6 +173,10 @@ func shrink(original []byte, width int) []byte {
 	draw.Draw(source, source.Bounds(), image.White, image.Point{}, draw.Src)
 	draw.Draw(source, source.Bounds(), decoded, bounds.Min, draw.Over)
 	height := max(1, bounds.Dy()*width/bounds.Dx())
+	if maxHeight > 0 && height > maxHeight {
+		height = maxHeight
+		width = max(1, bounds.Dx()*height/bounds.Dy())
+	}
 	small := image.NewRGBA(image.Rect(0, 0, width, height))
 	for y := range height {
 		top, bottom := y*bounds.Dy()/height, max((y+1)*bounds.Dy()/height, y*bounds.Dy()/height+1)

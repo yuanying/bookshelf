@@ -64,7 +64,8 @@ func readTOC(books fs.FS, toc string) (contents, error) {
 type Episodes struct {
 	fs.FS
 	io.Closer
-	List []Episode
+	List     []Episode
+	ImageDir string
 }
 
 // OpenEpisodes returns the current TOC and a filesystem rooted at 本文.
@@ -89,7 +90,7 @@ func (idx *Index) OpenEpisodes(ctx context.Context, id model.ItemID) (*Episodes,
 		if err != nil {
 			return nil, err
 		}
-		return &Episodes{FS: dir.FS(), Closer: dir, List: c.Subtitles}, nil
+		return &Episodes{FS: dir.FS(), Closer: dir, List: c.Subtitles, ImageDir: path.Join(n.dir(), "挿絵")}, nil
 	}
 	return nil, fs.ErrNotExist
 }

@@ -17,10 +17,12 @@ import (
 
 func NewHandler(idx *catalog.Index, store *reviews.Store, prefix string) http.Handler {
 	s := mcp.NewServer(&mcp.Implementation{Name: "bookshelf", Version: "1"}, nil)
-	books := download.Catalog{Index: idx, Prefix: prefix}
+	books := download.Catalog{Index: idx, Prefix: prefix, IncludeText: true}
+	reader := text.Reader{Index: idx, Prefix: prefix}
 	const curl = ` URL は引用符で囲み、curl -fsS -H "Authorization: Bearer $BOOKSHELF_TOKEN" -o <保存先> <url> で取得する。`
-	addTool(s, "search", "題・著者・あらすじ・タグを query で検索する。collection は kindle、narou、yukkuri。author は完全一致、date_from と date_to は日本時間の YYYY-MM-DD、min_rating は good 数の下限。sort は relevance、date、rating。limit は既定 20 件、最大 100 件。続きは同じ条件の cursor に next_cursor を渡す。files の url は原本または yukkuri 一話の EPUB。"+curl, books.Search)
-	addTool(s, "get_item", "search の id から本の詳細、あらすじ、目次、files の url を取得する。"+curl, func(ctx context.Context, in itemInput) (download.Item, error) {
+	const reading = "少しずつ読むなら files の txt の url から一冊をホームに保存し、行で区切って読む。平文を直接読むには get_text を使う。"
+	addTool(s, "search", "題・著者・あらすじ・タグを query で検索する。collection は kindle、narou、yukkuri。author は完全一致、date_from と date_to は日本時間の YYYY-MM-DD、min_rating は good 数の下限。sort は relevance、date、rating。limit は既定 20 件、最大 100 件。続きは同じ条件の cursor に next_cursor を渡す。files は原本または yukkuri 一話の EPUB と平文。"+reading+curl, books.Search)
+	addTool(s, "get_item", "search の id から本の詳細、あらすじ、目次、files の url を取得する。"+reading+curl, func(ctx context.Context, in itemInput) (download.Item, error) {
 		return books.GetItem(ctx, in.ID)
 	})
 	addTool(s, "bundle_url", "collection=yukkuri の検索結果を一冊の EPUB にまとめる URL を返す。search と同じ条件で cursor は不可。最大 500 話。先頭から limit 件、または rank_from と rank_to で開始・終了順位を指定する。生成は取得時。"+curl, func(_ context.Context, in bundleInput) (bundleLink, error) {
@@ -39,13 +41,17 @@ func NewHandler(idx *catalog.Index, store *reviews.Store, prefix string) http.Ha
 		}
 		return bundleLink{URL: prefix + "/bundle.epub?" + query}, nil
 	})
-	addTool(s, "get_text", "本の id を指定して EPUB・narou・yukkuri の本文を平文で読む。複数の yukkuri SS をまとめるときだけ id の代わりに search と同じ検索条件を指定する（最大 500 件）。同じ条件の cursor に next_cursor を渡し、next_cursor が無くなるまで呼ぶ。各ページの text を順につなぎ、UTF-8 ファイルに保存して grep する。", func(ctx context.Context, in textInput) (text.Page, error) {
+	illustrations := "［挿絵 N］は本ごとの通し番号。"
+	if prefix != "" {
+		illustrations = "［挿絵 N: URL］は本ごとの通し番号と画像の取得先。トークンは " + prefix + "/items/ で始まる挿絵 URL にだけ送る。" + curl
+	}
+	addTool(s, "get_text", "本の id を指定して EPUB・narou・yukkuri の本文を平文で読む。複数の yukkuri SS をまとめるときだけ id の代わりに search と同じ検索条件を指定する（最大 500 件）。同じ条件の cursor に next_cursor を渡し、next_cursor が無くなるまで呼ぶ。各ページの text を順につなぎ、UTF-8 ファイルに保存して grep する。"+illustrations, func(ctx context.Context, in textInput) (text.Page, error) {
 		hasFilters := in.SearchParams != (catalog.SearchParams{Cursor: in.Cursor})
 		switch {
 		case in.ID != "" && !hasFilters:
-			return text.Item(ctx, idx, in.ID, in.Cursor)
+			return reader.Item(ctx, in.ID, in.Cursor)
 		case in.ID == "" && hasFilters:
-			return text.Search(ctx, idx, in.SearchParams)
+			return reader.Search(ctx, in.SearchParams)
 		default:
 			return text.Page{}, errTextSelector
 		}

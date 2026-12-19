@@ -10,8 +10,9 @@ import (
 )
 
 type Catalog struct {
-	Index  *catalog.Index
-	Prefix string // /files for Web, absolute for MCP, empty to omit URLs.
+	Index       *catalog.Index
+	IncludeText bool
+	Prefix      string // /files for Web, absolute for MCP, empty to omit URLs.
 }
 
 type File struct {
@@ -38,11 +39,17 @@ func (c Catalog) files(id model.ItemID, collection model.Collection, originals [
 	if collection == model.CollectionYukkuri {
 		originals = []model.File{{Format: model.FormatEPUB}}
 	}
-	files := make([]File, len(originals))
-	for i, original := range originals {
-		files[i].Format = original.Format
-		if c.Prefix != "" {
-			files[i].URL = c.Prefix + "/items/" + url.PathEscape(string(id)) + "." + string(original.Format)
+	files := make([]File, 0, len(originals)+1)
+	for _, original := range originals {
+		files = append(files, File{Format: original.Format})
+	}
+	if c.IncludeText {
+		files = append(files, File{Format: model.FormatTXT})
+	}
+	if c.Prefix != "" {
+		base := c.Prefix + "/items/" + url.PathEscape(string(id)) + "."
+		for i := range files {
+			files[i].URL = base + string(files[i].Format)
 		}
 	}
 	return files

@@ -41,15 +41,16 @@ func newWindow(scope, cursor string) (*window, error) {
 	return w, nil
 }
 
-func (w *window) add(s string) {
+func (w *window) add(s string) error {
 	w.version.Write([]byte(s))
 	if w.skip >= uint64(len(s)) {
 		w.skip -= uint64(len(s))
-		return
+		return nil
 	}
 	s = s[w.skip:]
 	w.skip = 0
 	w.buf.WriteString(s[:min(len(s), pageSize+1-w.buf.Len())])
+	return nil
 }
 
 func (w *window) token(offset uint64) []byte {

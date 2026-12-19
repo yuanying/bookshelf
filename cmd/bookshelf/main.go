@@ -137,7 +137,7 @@ func newHandler(idx *catalog.Index, store *reviews.Store, protect protection, pr
 		mux.HandleFunc("/files/", unauthorized)
 	} else {
 		files := http.NewServeMux()
-		registerDownloads(files, idx)
+		registerDownloads(files, idx, prefix)
 		mux.Handle("/files/", protect.files(files))
 	}
 	if protect.mcp != nil {

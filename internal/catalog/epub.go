@@ -88,6 +88,10 @@ type Chapter struct {
 	id    string
 }
 
+func (c Chapter) Resolve(href string) string {
+	return archivePath(c.Path, href)
+}
+
 // ReadEPUB resolves the spine and its optional navigation titles. Keep f open while reading.
 func ReadEPUB(f fs.File) (*EPUB, error) {
 	info, err := f.Stat()
