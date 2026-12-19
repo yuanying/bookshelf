@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"image"
+	"image/jpeg"
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
@@ -41,6 +42,20 @@ func coverShelf(t *testing.T) http.Handler {
 		t.Fatal(err)
 	}
 	return newHandler(idx, nil, protection{web: func(next http.Handler) http.Handler { return next }})
+}
+
+func TestNarouServesTheLegacyOPFCoverAlongsideYAMLMetadata(t *testing.T) {
+	const base = "narou/小説データ/カクヨム/123 庭/"
+	_, h := downloadShelf(t, map[string]string{
+		"narou/.narou/database.yaml": "1:\n  title: 庭\n  sitename: カクヨム\n  file_title: 123 庭\n",
+		base + "toc.yaml":            "story: 夜の庭",
+		base + "[椿] 庭.epub":          string(fixtureEPUB(t, fixtureBook{title: "庭", coverPhoto: true})),
+	})
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest("GET", "/api/items/narou:カクヨム:123/cover?w=160", nil))
+	if cfg, err := jpeg.DecodeConfig(w.Body); err != nil || cfg.Width != 160 {
+		t.Fatalf("thumbnail: %d %+v %v", w.Code, cfg, err)
+	}
 }
 
 func TestCoverComesFromInsideTheEPUB(t *testing.T) {
@@ -116,7 +131,7 @@ func TestOneStoryOpensAsAVerticalBookWithItsIllustration(t *testing.T) {
 		"yukkuri/db/ss/00/7/index.txt":  base64.StdEncoding.EncodeToString([]byte(`朝<br>夕`)),
 		"yukkuri/db/ss/00/7/index.yaml": ":images: [丘.png]",
 		"yukkuri/db/ss/00/7/丘.png":      "image",
-		"tech/雲.pdf":                    "clouds",
+		"kindle/雲.epub":                 string(fixtureEPUB(t, fixtureBook{title: "雲"})),
 	})
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, httptest.NewRequest("GET", "/api/items/yukkuri:7/story.epub", nil))
@@ -139,10 +154,10 @@ func TestOneStoryOpensAsAVerticalBookWithItsIllustration(t *testing.T) {
 	}
 
 	w = httptest.NewRecorder()
-	h.ServeHTTP(w, httptest.NewRequest("GET", "/api/search?collection=tech", nil))
+	h.ServeHTTP(w, httptest.NewRequest("GET", "/api/search?collection=kindle", nil))
 	var page catalog.Page
 	if err := json.Unmarshal(w.Body.Bytes(), &page); err != nil || len(page.Items) != 1 {
-		t.Fatalf("tech = %s, %v", w.Body, err)
+		t.Fatalf("kindle = %s, %v", w.Body, err)
 	}
 	w = httptest.NewRecorder()
 	h.ServeHTTP(w, httptest.NewRequest("GET", "/api/items/"+string(page.Items[0].ID)+"/story.epub", nil))

@@ -1,12 +1,12 @@
 import { useEffect, useState } from "preact/hooks";
 import * as v from "valibot";
 
-export const collections = ["kindle", "narou", "yukkuri", "tech", "comics"] as const;
+export const collections = ["kindle", "narou", "yukkuri"] as const;
 export type Collection = typeof collections[number];
 export const collectionNames: Record<Collection, string> = {
-  kindle: "Kindle", narou: "なろう", yukkuri: "ゆっくり", tech: "技術書", comics: "コミック",
+  kindle: "Kindle", narou: "なろう", yukkuri: "ゆっくり",
 };
-const file = v.object({ format: v.picklist(["epub", "mobi", "pdf", "zip"]) });
+const file = v.object({ format: v.picklist(["epub", "mobi"]) });
 const hit = v.object({
   id: v.string(),
   collection: v.picklist(collections),
@@ -60,7 +60,6 @@ export function itemURL(id: string) {
 /** The EPUB the reader opens: the original, or one yukkuri story bound as a book. */
 export function readableURL(book: Hit) {
   if (book.collection === "yukkuri") return itemURL(book.id) + "/story.epub";
-  if (book.collection === "tech" || book.collection === "comics") return null;
   return book.files?.some(file => file.format === "epub") ? itemURL(book.id) + "/download?format=epub" : null;
 }
 

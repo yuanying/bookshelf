@@ -35,8 +35,6 @@ func registerDownloads(mux *http.ServeMux, idx *catalog.Index) {
 var mediaTypes = map[model.Format]string{
 	model.FormatEPUB: "application/epub+zip",
 	model.FormatMOBI: "application/x-mobipocket-ebook",
-	model.FormatPDF:  "application/pdf",
-	model.FormatZIP:  "application/zip",
 }
 
 func attachment(w http.ResponseWriter, format model.Format, name string) {

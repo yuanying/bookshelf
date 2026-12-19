@@ -113,7 +113,7 @@ func (idx *Index) search(ctx context.Context, p SearchParams, maxLimit int) (Pag
 	}
 	switch p.Collection {
 	case "":
-	case model.CollectionKindle, model.CollectionTech, model.CollectionComics, model.CollectionNarou, model.CollectionYukkuri:
+	case model.CollectionKindle, model.CollectionNarou, model.CollectionYukkuri:
 		add("collection=?", p.Collection)
 	default:
 		return Page{}, ErrInvalidSearch
@@ -189,7 +189,7 @@ type Author struct {
 // Authors lists the authors of a collection, those with the most items first.
 func (idx *Index) Authors(ctx context.Context, collection model.Collection) ([]Author, error) {
 	switch collection {
-	case model.CollectionKindle, model.CollectionTech, model.CollectionComics, model.CollectionNarou, model.CollectionYukkuri:
+	case model.CollectionKindle, model.CollectionNarou, model.CollectionYukkuri:
 	default:
 		return nil, ErrInvalidSearch
 	}

@@ -178,7 +178,6 @@ section > .quiet { margin-block: -.4rem .9rem; }
 .cover[data-kind="narou"] { background: linear-gradient(hsl(var(--hue) 34% 62%) 0 12%, hsl(42 38% 91%) 12%); }
 .cover[data-kind="narou"] .cover-mark { color: #fff; opacity: .95; margin-top: -3cqw; }
 .cover[data-kind="yukkuri"] { background: hsl(var(--hue) 30% 90%); border-radius: 3px; }
-.cover[data-kind="tech"], .cover[data-kind="comics"] { background: hsl(var(--hue) 8% 84%); }
 
 .stack-covers { position: relative; display: block; aspect-ratio: 2 / 3; margin: 7% 12% 0 0; }
 .stack-covers .cover { position: absolute; inset: 0; }

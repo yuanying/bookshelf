@@ -10,7 +10,6 @@ import (
 	"testing"
 
 	"github.com/yuanying/bookshelf/internal/catalog"
-	"github.com/yuanying/bookshelf/internal/model"
 )
 
 func TestTextAPI(t *testing.T) {
@@ -18,8 +17,6 @@ func TestTextAPI(t *testing.T) {
 	for name, data := range map[string]string{
 		"yukkuri/db/raw/1.html":        `<table><tr><td><img src="icoBadge"></td><td>anko1</td><td><a>本</a></td><td></td><td></td><td></td><td></td><td>5</td><td></td><td></td><td></td><td></td><td></td><td>23/01/02 00:00:00</td></tr></table>`,
 		"yukkuri/db/ss/00/1/index.txt": "YWJj",
-		"tech/one.pdf":                 "pdf",
-		"comics/two.zip":               "zip",
 	} {
 		file := filepath.Join(root, name)
 		if err := os.MkdirAll(filepath.Dir(file), 0700); err != nil {
@@ -60,19 +57,6 @@ func TestTextAPI(t *testing.T) {
 			h.ServeHTTP(w, httptest.NewRequest("GET", endpoint, nil))
 			if w.Code != 400 || !json.Valid(w.Body.Bytes()) {
 				t.Fatalf("%s = %d %s", endpoint, w.Code, w.Body)
-			}
-		}
-	})
-	t.Run("PDF and ZIP report unsupported format", func(t *testing.T) {
-		for _, collection := range []model.Collection{model.CollectionTech, model.CollectionComics} {
-			books, err := idx.Search(t.Context(), catalog.SearchParams{Collection: collection})
-			if err != nil || len(books.Items) != 1 {
-				t.Fatal(books, err)
-			}
-			w := httptest.NewRecorder()
-			h.ServeHTTP(w, httptest.NewRequest("GET", "/api/items/"+string(books.Items[0].ID)+"/text", nil))
-			if w.Code != 422 || !strings.Contains(w.Body.String(), "PDF") || !strings.Contains(w.Body.String(), "ZIP") {
-				t.Fatalf("%s = %d %s", collection, w.Code, w.Body)
 			}
 		}
 	})

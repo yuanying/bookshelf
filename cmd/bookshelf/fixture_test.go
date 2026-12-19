@@ -250,6 +250,7 @@ p { margin: 0; text-align: justify; }
 .illustration img { max-width: 100%; max-height: 100%; }
 `)
 	var manifest, spine, nav strings.Builder
+	var legacyCover string
 	page := func(id, title, body string, listed bool) {
 		add("item/xhtml/"+id+".xhtml", fixturePage(book.htmlClass, title, body))
 		fmt.Fprintf(&manifest, `<item id="%[1]s" href="xhtml/%[1]s.xhtml" media-type="application/xhtml+xml"/>`+"\n", id)
@@ -261,7 +262,8 @@ p { margin: 0; text-align: justify; }
 	switch {
 	case book.coverPhoto:
 		add("item/image/cover.jpg", string(fixtureCoverJPEG(t, book.hue)))
-		manifest.WriteString(`<item id="cover" href="image/cover.jpg" media-type="image/jpeg" properties="cover-image"/>` + "\n")
+		manifest.WriteString(`<item id="cover" href="image/cover.jpg" media-type="image/jpeg"/>` + "\n")
+		legacyCover = `<meta name="cover" content="cover"/>`
 	case book.cover:
 		add("item/image/cover.svg", fixtureCoverSVG(book))
 		manifest.WriteString(`<item id="cover" href="image/cover.svg" media-type="image/svg+xml" properties="cover-image"/>` + "\n")
@@ -292,7 +294,7 @@ p { margin: 0; text-align: justify; }
 <dc:title>%s</dc:title><dc:creator>%s</dc:creator><dc:publisher>%s</dc:publisher><dc:date>%s</dc:date>
 <dc:language>ja</dc:language><dc:identifier id="uid">%s</dc:identifier><dc:description>%s</dc:description>
 <meta property="dcterms:modified">2026-12-19T00:00:00Z</meta>
-</metadata>
+%s</metadata>
 <manifest>
 <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
 <item id="style" href="style/book.css" media-type="text/css"/>
@@ -300,7 +302,7 @@ p { margin: 0; text-align: justify; }
 <spine page-progression-direction="rtl">
 %s</spine>
 </package>`, html.EscapeString(book.title), html.EscapeString(book.author), html.EscapeString(book.publisher), book.date,
-		book.identifier, html.EscapeString(book.synopsis), manifest.String(), spine.String()))
+		book.identifier, html.EscapeString(book.synopsis), legacyCover, manifest.String(), spine.String()))
 	if err := archive.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -473,13 +475,6 @@ func writeFixture(t *testing.T, root string) []fixtureStory {
 	}
 	write(postDir+"toc.yaml", []byte(toc.String()))
 	write(postDir+"[夜野 ひかり] 星屑郵便局の配達員は今日も宛先不明の手紙を届ける.epub", fixtureEPUB(t, post))
-
-	write("tech/[森 洋] 雲の観測ノート.pdf", []byte("clouds"))
-	write("tech/[森 洋] 天気図の読み方.epub", fixtureEPUB(t, fixtureBook{
-		title: "天気図の読み方", author: "森 洋", publisher: "架空技術社", date: "2021-06-01", identifier: "urn:isbn:9780000000002", hue: 95,
-		synopsis: "等圧線と前線から明日の空を読む入門書。", cover: true, chapters: fixtureChapters(9, "1 等圧線", "2 前線"),
-	}))
-	write("comics/[小野] ちいさな港.zip", []byte("port"))
 
 	authors := []string{"青井", "青井", "青井", "黒川あん", "黒川あん", "白石", ""}
 	genres := [][]string{{"愛で", "日常"}, {"観察"}, {"旅", "風景"}, {"ほのぼの"}, {"不思議", "夜"}}

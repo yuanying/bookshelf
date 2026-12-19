@@ -192,7 +192,6 @@ function Home({ library, revision }: { library: Library; revision: number }) {
   const singles = kindle.filter(book => !books.seriesOf.has(book.id)).sort(newest);
   const series = books.series.filter(found => found.volumes[0].collection === "kindle");
   const narou = of("narou").sort(newest);
-  const others = [...of("tech"), ...of("comics")];
   return (
     <>
       <ContinueReading library={library} />
@@ -229,13 +228,6 @@ function Home({ library, revision }: { library: Library; revision: number }) {
             <BookRow book={book} reading={library.readings[book.id]}
               onOpen={() => rememberQueue(new URLSearchParams({ collection: "yukkuri", sort: "rating" }), stories.data.items, stories.data.next_cursor)} />
           </li>)}
-        </ul>
-      </section>}
-      {others.length > 0 && <section className="shelf-section" aria-labelledby="shelf-others">
-        <h2 className="section-title" id="shelf-others">技術書とコミック <span className="count">{others.length}</span></h2>
-        <p className="quiet">ここでは読めません。詳細から原本をダウンロードできます。</p>
-        <ul className="rows" role="list">
-          {others.map(book => <li key={book.id}><BookRow book={book} /></li>)}
         </ul>
       </section>}
     </>

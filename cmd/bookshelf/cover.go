@@ -30,12 +30,15 @@ var coverWidths = map[string]int{"160": 160, "320": 320, "640": 640}
 // EPUBs on demand, so a restart or an eviction only costs time.
 type coverCache struct {
 	sync.Mutex
-	images map[string][]byte
+	images   map[string][]byte
+	decoders chan struct{}
 }
 
 const maxCachedCovers = 1024
 
-func newCoverCache() *coverCache { return &coverCache{images: make(map[string][]byte)} }
+func newCoverCache() *coverCache {
+	return &coverCache{images: make(map[string][]byte), decoders: make(chan struct{}, 2)}
+}
 
 func (c *coverCache) get(key string, make func() ([]byte, error)) ([]byte, error) {
 	c.Lock()
@@ -71,11 +74,18 @@ func serveCover(w http.ResponseWriter, r *http.Request, idx *catalog.Index, cach
 		return
 	}
 	mediaType := coverTypes[strings.ToLower(path.Ext(item.Cover))]
-	if mediaType == "" || len(item.Files) == 0 || item.Files[0].Format != model.FormatEPUB {
+	var name string
+	for _, file := range item.Files {
+		if file.Format == model.FormatEPUB {
+			name = file.Path
+			break
+		}
+	}
+	if mediaType == "" || name == "" {
 		respond(w, nil, fs.ErrNotExist)
 		return
 	}
-	f, err := idx.FS().Open(item.Files[0].Path)
+	f, err := idx.FS().Open(name)
 	if err != nil {
 		respond(w, nil, err)
 		return
@@ -93,7 +103,11 @@ func serveCover(w http.ResponseWriter, r *http.Request, idx *catalog.Index, cach
 		if err != nil {
 			return nil, err
 		}
-		cover, err := book.Open(item.Cover)
+		entry, err := book.CoverImage()
+		if err != nil || entry.UncompressedSize64 > 32<<20 {
+			return nil, fs.ErrNotExist
+		}
+		cover, err := entry.Open()
 		if err != nil {
 			return nil, err
 		}
@@ -106,11 +120,21 @@ func serveCover(w http.ResponseWriter, r *http.Request, idx *catalog.Index, cach
 		data, err = read()
 	} else {
 		data, err = cache.get(string(item.ID)+tag, func() ([]byte, error) {
+			select {
+			case cache.decoders <- struct{}{}:
+				defer func() { <-cache.decoders }()
+			case <-r.Context().Done():
+				return nil, r.Context().Err()
+			}
 			original, err := read()
 			if err != nil {
 				return nil, err
 			}
-			return shrink(original, width), nil
+			small := shrink(original, width)
+			if small == nil {
+				return nil, fs.ErrNotExist
+			}
+			return small, nil
 		})
 	}
 	if err != nil {
@@ -133,8 +157,13 @@ func serveCover(w http.ResponseWriter, r *http.Request, idx *catalog.Index, cach
 // enough, or that Go cannot decode (SVG, WebP), is returned as it is.
 func shrink(original []byte, width int) []byte {
 	config, _, err := image.DecodeConfig(bytes.NewReader(original))
-	const maxPixels = 64 << 20
-	if err != nil || config.Width <= width || config.Width*config.Height > maxPixels {
+	if err != nil {
+		return original
+	}
+	if config.Width <= 0 || config.Height <= 0 || int64(config.Width)*int64(config.Height) > 24_000_000 {
+		return nil
+	}
+	if config.Width <= width {
 		return original
 	}
 	decoded, _, err := image.Decode(bytes.NewReader(original))

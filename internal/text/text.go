@@ -19,7 +19,7 @@ import (
 	"golang.org/x/sync/errgroup"
 )
 
-var ErrUnsupported = errors.New("plain text is unavailable for PDF and ZIP")
+var ErrUnsupported = errors.New("plain text is unavailable for this format")
 
 func Item(ctx context.Context, idx *catalog.Index, id model.ItemID, cursor string) (Page, error) {
 	w, err := newWindow(string(id), cursor)
