@@ -7,7 +7,6 @@ import { forgetBooks, useBooks } from "./books";
 import { bundleHref } from "./bundle";
 import { statusNames, useLibrary, usePreference, type Library } from "./library";
 import { BookRow, BookTile, Cover, Empty, Progress } from "./parts";
-import { rememberQueue } from "./queue";
 import { href, navigate } from "./router";
 import { plainTitle, type Series } from "./series";
 
@@ -107,7 +106,6 @@ function Results({ search, limit, view, library }: {
   const pages = [first.data, ...more];
   const items = pages.flatMap(result => result.items);
   const next = pages[pages.length - 1].next_cursor;
-  const remember = () => rememberQueue(search, items, next);
   async function loadMore() {
     setLoading(true);
     setError("");
@@ -127,9 +125,9 @@ function Results({ search, limit, view, library }: {
       {items.length > 0 && search.get("collection") === "yukkuri" && <Bundle search={search} />}
       {view === "grid"
         ? <ul className="grid" role="list">{items.map(book =>
-          <li key={book.id} onClick={remember}><BookTile book={book} reading={library.readings[book.id]} /></li>)}</ul>
+          <li key={book.id}><BookTile search={search.toString()} book={book} reading={library.readings[book.id]} /></li>)}</ul>
         : <ul className="rows" role="list">{items.map(book =>
-          <li key={book.id}><BookRow book={book} reading={library.readings[book.id]} onOpen={remember} /></li>)}</ul>}
+          <li key={book.id}><BookRow book={book} reading={library.readings[book.id]} search={search.toString()} /></li>)}</ul>}
       {error && <p role="alert">{error}</p>}
       {next && <p className="more"><button className="button" disabled={loading} onClick={loadMore}>
         {loading ? "読み込み中…" : "さらに表示"}</button></p>}
@@ -226,7 +224,7 @@ function Home({ library, revision }: { library: Library; revision: number }) {
         <ul className="rows" role="list">
           {stories.data.items.map(book => <li key={book.id}>
             <BookRow book={book} reading={library.readings[book.id]}
-              onOpen={() => rememberQueue(new URLSearchParams({ collection: "yukkuri", sort: "rating" }), stories.data.items, stories.data.next_cursor)} />
+              search="sort=rating" />
           </li>)}
         </ul>
       </section>}

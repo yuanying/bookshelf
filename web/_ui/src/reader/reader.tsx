@@ -7,7 +7,7 @@ import {
   addBookmark, drafts, moved, opened, removeBookmark, setStatus, toBrief, useLibrary, useReaderPrefs,
   type Bookmark,
 } from "../library";
-import { neighbors, type Neighbors } from "../queue";
+import { neighbors, storyHref, type Neighbors } from "../queue";
 import { goBack, href, navigate } from "../router";
 import { plainTitle, volumeLabel } from "../series";
 import { applyPrefs, flattenTOC, openView, themes, type Gesture, type Place } from "./engine";
@@ -177,7 +177,7 @@ function Book({ book, url, at }: { book: Item; url: string; at: string | null })
   function nextStory() {
     if (!around?.next) return;
     if (place?.atEnd) setStatus(brief, "finished");
-    leave(href.read(around.next.id));
+    leave(storyHref(around.next.id));
   }
 
   const act = useRef({ turn, toggleBookmark, setPanel, panel, vertical, chrome, around, nextStory });
@@ -217,7 +217,7 @@ function Book({ book, url, at }: { book: Item; url: string; at: string | null })
         case "r": open("review"); break;
         case "s": open("settings"); break;
         case "]": now.nextStory(); break;
-        case "[": if (now.around?.prev) navigate(href.read(now.around.prev.id), { replace: true }); break;
+        case "[": if (now.around?.prev) navigate(storyHref(now.around.prev.id), { replace: true }); break;
         case "Escape": if (now.panel) now.setPanel(null); else setChrome(shown => !shown); break;
         default: return;
       }
@@ -338,14 +338,14 @@ function Book({ book, url, at }: { book: Item; url: string; at: string | null })
 
       <footer className="reader-bottom">
         {story && <button className="button small" disabled={!around?.prev}
-          onClick={() => around?.prev && leave(href.read(around.prev.id))} title="前の話 ([)">前の話</button>}
+          onClick={() => around?.prev && leave(storyHref(around.prev.id))} title="前の話 ([)">前の話</button>}
         <label className="reader-progress">
           <span className="visually-hidden">読んでいる位置</span>
           <input type="range" min="0" max="1000" dir={vertical ? "rtl" : "ltr"} disabled={!view}
             value={Math.round((place?.fraction ?? 0) * 1000)}
             onChange={event => { void view?.goToFraction(Number(event.currentTarget.value) / 1000); }} />
         </label>
-        <span className="reader-percent">{percent}%{story && around && <> · {around.position}</>}</span>
+        <span className="reader-percent">{percent}%{story && around && <> · {around.position} / {around.total}</>}</span>
         {story && <button className="button small" disabled={!around?.next} onClick={nextStory} title="次の話 (])">次の話</button>}
       </footer>
     </div>

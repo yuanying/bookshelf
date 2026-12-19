@@ -123,6 +123,22 @@ func TestUnchangedCoverIsNotSentAgain(t *testing.T) {
 	}
 }
 
+func TestMixedSearchOnlyOffersStoriesForNavigation(t *testing.T) {
+	_, h := downloadShelf(t, map[string]string{
+		"kindle/book.epub":      string(fixtureEPUB(t, fixtureBook{title: "港の物語"})),
+		"yukkuri/db/raw/1.html": `<table><tr><td><img src="icoBadge"></td><td>anko1</td><td><a>港の物語</a></td><td></td><td></td><td></td><td></td><td>5</td><td></td><td></td><td></td><td></td><td></td><td>23/01/02 00:00:00</td></tr></table>`,
+	})
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest("GET", "/api/items/yukkuri:1/neighbors?query=港の物語", nil))
+	var got struct {
+		Total      int
+		Prev, Next *struct{ ID string }
+	}
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &got) != nil || got.Total != 1 || got.Prev != nil || got.Next != nil {
+		t.Fatalf("neighbors: %d %s", w.Code, w.Body)
+	}
+}
+
 func TestOneStoryOpensAsAVerticalBookWithItsIllustration(t *testing.T) {
 	const row = `<tr><td><img src="icoBadge"></td><td>anko7</td><td><a>丘</a></td><td></td><td></td><td></td><td><a>青井</a></td>
 <td>3</td><td></td><td></td><td></td><td></td><td></td><td>24/03/01 12:34:56</td></tr>`

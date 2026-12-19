@@ -2,6 +2,7 @@ import type { ComponentChildren } from "preact";
 import { useState } from "preact/hooks";
 import { collectionNames, coverURL, formatDate, type Collection, type Hit } from "./api";
 import { statusNames, type Reading } from "./library";
+import { storyHref } from "./queue";
 import { href } from "./router";
 import { plainTitle } from "./series";
 
@@ -48,13 +49,13 @@ export function Rating({ value }: { value: number | null }) {
 }
 
 // A short story opens in the reader at once. Its review and its neighbors are there.
-function open(book: Hit) {
-  return book.collection === "yukkuri" ? href.read(book.id) : href.item(book.id);
+function open(book: Hit, search?: string) {
+  return book.collection === "yukkuri" ? storyHref(book.id, search) : href.item(book.id);
 }
 
-export function BookTile({ book, reading, children }: { book: Hit; reading?: Reading; children?: ComponentChildren }) {
+export function BookTile({ book, reading, children, search }: { book: Hit; search?: string; reading?: Reading; children?: ComponentChildren }) {
   return (
-    <a className="tile" href={open(book)}>
+    <a className="tile" href={open(book, search)}>
       <Cover book={book} />
       <span className="tile-text">
         <strong className="tile-title">{plainTitle(book.title)}</strong>
@@ -67,9 +68,9 @@ export function BookTile({ book, reading, children }: { book: Hit; reading?: Rea
   );
 }
 
-export function BookRow({ book, reading, onOpen }: { book: Hit; reading?: Reading; onOpen?: () => void }) {
+export function BookRow({ book, reading, search }: { book: Hit; reading?: Reading; search?: string }) {
   return (
-    <a className={book.collection === "yukkuri" ? "book-row story" : "book-row"} href={open(book)} onClick={onOpen}>
+    <a className={book.collection === "yukkuri" ? "book-row story" : "book-row"} href={open(book, search)}>
       {book.collection !== "yukkuri" && <span className="row-cover"><Cover book={book} width={160} /></span>}
       <span className="row-main">
         <strong className="tile-title">{plainTitle(book.title)}</strong>

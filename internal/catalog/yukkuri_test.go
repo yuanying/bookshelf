@@ -19,6 +19,24 @@ func row(no, good int, date, author string) string {
  <td><span>3KB</span></td><td>%s</td></tr>`, no, no, author, good, date)
 }
 
+func TestStoryNeighborsBeyondFirstHundredStayWithinAuthor(t *testing.T) {
+	root := t.TempDir()
+	var rows strings.Builder
+	for i := 1; i <= 102; i++ {
+		rows.WriteString(row(i, i, "23/01/02 00:00:00", "青"))
+	}
+	rows.WriteString(row(103, 3, "23/01/02 00:00:00", "白"))
+	put(t, root, "yukkuri/db/raw/1.html", "<table>"+rows.String()+"</table>")
+	idx := open(t, root)
+	if _, err := idx.Scan(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	got, err := idx.StoryNeighbors(t.Context(), "yukkuri:2", catalog.SearchParams{Author: "青", Sort: "rating"})
+	if err != nil || got.Position != 101 || got.Prev == nil || got.Prev.ID != "yukkuri:3" || got.Next == nil || got.Next.ID != "yukkuri:1" {
+		t.Fatal(got, err)
+	}
+}
+
 func TestUntitledStoryCanBeFoundByItsAnkoNumber(t *testing.T) {
 	root := t.TempDir()
 	untitled := strings.Replace(row(42, 1, "23/01/02 00:00:00", ""), "海の物語 42", "", 1)
