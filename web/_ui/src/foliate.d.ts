@@ -19,6 +19,7 @@ declare module "foliate-js/view.js" {
     | { progress: number }
     | { label: string; subitems: { cfi: string; excerpt: SearchExcerpt }[] };
   export interface Renderer extends HTMLElement {
+    getContents(): { doc: Document; overlayer: import("foliate-js/overlayer.js").Overlayer }[];
     setStyles(css: string): void;
     next(distance?: number): Promise<void>;
     prev(distance?: number): Promise<void>;
@@ -42,6 +43,15 @@ declare module "foliate-js/view.js" {
     search(options: { query: string }): AsyncGenerator<SearchResult>;
     clearSearch(): void;
     deselect(): void;
+  }
+}
+
+declare module "foliate-js/overlayer.js" {
+  export type Rect = Pick<DOMRect, "left" | "top" | "width" | "height" | "right" | "bottom">;
+  export class Overlayer {
+    add(key: string, range: Range, draw: (rects: Rect[]) => SVGElement): void;
+    static highlight(rects: Rect[], options: { color: string }): SVGGElement;
+    static underline(rects: Rect[], options: { color: string; writingMode: string }): SVGGElement;
   }
 }
 

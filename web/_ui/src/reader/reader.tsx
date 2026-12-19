@@ -13,6 +13,7 @@ import { goBack, href, navigate } from "../router";
 import { plainTitle, volumeLabel } from "../series";
 import { applyPrefs, flattenTOC, openView, restoreLocation, themes, type Gesture, type Place } from "./engine";
 import { Icon } from "./icons";
+import { linkStories } from "./story-links";
 import { MarksPanel, ReviewPanel, SearchPanel, SettingsPanel, TOCPanel } from "./panels";
 import "./reader.css";
 
@@ -238,6 +239,7 @@ function Book({ book, url, at }: { book: Item; url: string; at: string | null })
       },
       gesture,
       key,
+      load: story ? linkStories : undefined,
       selected: text => { if (current) setSelected(text); },
     }).then(opened => {
       opening = opened;
