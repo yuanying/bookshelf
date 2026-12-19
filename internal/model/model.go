@@ -22,6 +22,7 @@ type Format string
 const (
 	FormatEPUB Format = "epub"
 	FormatMOBI Format = "mobi"
+	FormatTXT  Format = "txt"
 )
 
 // File is a downloadable original. Path is slash-separated and relative to the books root.

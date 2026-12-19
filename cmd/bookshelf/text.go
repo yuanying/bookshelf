@@ -10,13 +10,14 @@ import (
 )
 
 func registerText(mux *http.ServeMux, idx *catalog.Index) {
+	reader := text.Reader{Index: idx}
 	mux.HandleFunc("GET /api/items/{id}/text", func(w http.ResponseWriter, r *http.Request) {
 		q, err := url.ParseQuery(r.URL.RawQuery)
 		if err != nil {
 			respond(w, nil, text.ErrInvalidCursor)
 			return
 		}
-		page, err := text.Item(r.Context(), idx, model.ItemID(r.PathValue("id")), q.Get("cursor"))
+		page, err := reader.Item(r.Context(), model.ItemID(r.PathValue("id")), q.Get("cursor"))
 		respond(w, page, err)
 	})
 	mux.HandleFunc("GET /api/text", func(w http.ResponseWriter, r *http.Request) {
@@ -25,7 +26,7 @@ func registerText(mux *http.ServeMux, idx *catalog.Index) {
 			respond(w, nil, err)
 			return
 		}
-		page, err := text.Search(r.Context(), idx, p)
+		page, err := reader.Search(r.Context(), p)
 		respond(w, page, err)
 	})
 }

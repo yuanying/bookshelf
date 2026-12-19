@@ -1,20 +1,61 @@
 package main
 
 import (
+	"bytes"
 	"io"
 	"io/fs"
 	"log"
 	"mime"
 	"net/http"
 	"path"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/yuanying/bookshelf/internal/catalog"
 	"github.com/yuanying/bookshelf/internal/epub"
 	"github.com/yuanying/bookshelf/internal/model"
+	"github.com/yuanying/bookshelf/internal/text"
 )
 
-func registerDownloads(mux *http.ServeMux, idx *catalog.Index) {
+func registerDownloads(mux *http.ServeMux, idx *catalog.Index, prefix string) {
+	decoders := make(chan struct{}, 2)
+	mux.HandleFunc("GET /files/items/{id}/images/{n}", func(w http.ResponseWriter, r *http.Request) {
+		number, err := strconv.Atoi(r.PathValue("n"))
+		if err != nil || number < 1 {
+			respond(w, nil, fs.ErrNotExist)
+			return
+		}
+		select {
+		case decoders <- struct{}{}:
+			defer func() { <-decoders }()
+		case <-r.Context().Done():
+			return
+		}
+		data, name, err := text.Image(r.Context(), idx, model.ItemID(r.PathValue("id")), number)
+		if err != nil {
+			respond(w, nil, err)
+			return
+		}
+		mediaType := coverTypes[strings.ToLower(path.Ext(name))]
+		if mediaType == "" {
+			respond(w, nil, fs.ErrNotExist)
+			return
+		}
+		data = shrink(data, 1600, 1600)
+		if data == nil {
+			respond(w, nil, fs.ErrNotExist)
+			return
+		}
+		if http.DetectContentType(data) == "image/jpeg" {
+			mediaType = "image/jpeg"
+		}
+		w.Header().Set("Content-Type", mediaType)
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Content-Security-Policy", "sandbox")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(data))
+	})
 	mux.HandleFunc("GET /files/bundle.epub", func(w http.ResponseWriter, r *http.Request) {
 		serveBundle(w, r, idx)
 	})
@@ -27,6 +68,10 @@ func registerDownloads(mux *http.ServeMux, idx *catalog.Index) {
 			return
 		}
 		format := model.Format(strings.TrimPrefix(ext, "."))
+		if format == model.FormatTXT {
+			serveText(w, r, text.Reader{Index: idx, Prefix: prefix}, item)
+			return
+		}
 		if item.Collection == model.CollectionYukkuri && format == model.FormatEPUB {
 			serveStory(w, r, idx, item)
 			return
@@ -39,6 +84,34 @@ func registerDownloads(mux *http.ServeMux, idx *catalog.Index) {
 		}
 		respond(w, nil, fs.ErrNotExist)
 	})
+}
+
+func serveText(w http.ResponseWriter, r *http.Request, reader text.Reader, item model.Item) {
+	attachment(w, model.FormatTXT, strings.NewReplacer("/", "／", `\`, "＼").Replace(item.Title)+".txt")
+	if r.Method == http.MethodHead {
+		return
+	}
+	started := false
+	err := reader.WriteItem(r.Context(), item, func(s string) error {
+		if s == "" {
+			return nil
+		}
+		started = true
+		_, err := io.WriteString(w, s)
+		return err
+	})
+	if err == nil {
+		return
+	}
+	if !started {
+		w.Header().Del("Content-Disposition")
+		respond(w, nil, err)
+		return
+	}
+	if r.Context().Err() == nil {
+		log.Printf("text: %v", err)
+	}
+	panic(http.ErrAbortHandler)
 }
 
 func serveStory(w http.ResponseWriter, r *http.Request, idx *catalog.Index, item model.Item) {
@@ -58,6 +131,7 @@ func serveStory(w http.ResponseWriter, r *http.Request, idx *catalog.Index, item
 var mediaTypes = map[model.Format]string{
 	model.FormatEPUB: "application/epub+zip",
 	model.FormatMOBI: "application/x-mobipocket-ebook",
+	model.FormatTXT:  "text/plain; charset=utf-8",
 }
 
 func attachment(w http.ResponseWriter, format model.Format, name string) {

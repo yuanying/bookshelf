@@ -6,12 +6,12 @@ import (
 	"golang.org/x/net/html"
 )
 
-func plain(source string) (string, error) {
+func (out *part) plain(source string, resolve func(string) string) error {
 	doc, err := html.Parse(strings.NewReader(source))
 	if err != nil {
-		return "", err
+		return err
 	}
-	var out, line strings.Builder
+	var line strings.Builder
 	var space, heading bool
 	flush := func() {
 		if line.Len() > 0 {
@@ -23,6 +23,20 @@ func plain(source string) (string, error) {
 			line.Reset()
 		}
 		space = false
+	}
+	illustrate := func(n *html.Node, key string) {
+		if resolve == nil {
+			return
+		}
+		for _, a := range n.Attr {
+			if a.Key == key {
+				if name := resolve(a.Val); name != "" {
+					flush()
+					out.image(name)
+				}
+				return
+			}
+		}
 	}
 	var visit func(*html.Node)
 	visit = func(n *html.Node) {
@@ -42,7 +56,17 @@ func plain(source string) (string, error) {
 			return
 		}
 		switch n.Data {
-		case "head", "script", "style", "img", "svg", "rp", "template":
+		case "img":
+			illustrate(n, "src")
+			return
+		case "svg":
+			for child := range n.Descendants() {
+				if child.Type == html.ElementNode && child.Data == "image" {
+					illustrate(child, "href")
+				}
+			}
+			return
+		case "head", "script", "style", "rp", "template":
 			return
 		case "br", "hr":
 			flush()
@@ -64,5 +88,5 @@ func plain(source string) (string, error) {
 	}
 	visit(doc)
 	flush()
-	return out.String(), nil
+	return nil
 }

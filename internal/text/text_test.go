@@ -73,7 +73,7 @@ func TestEPUBRendersHeadingsParagraphsAndRubyInSpineOrder(t *testing.T) {
 	if err != nil || len(books.Items) != 1 {
 		t.Fatal(books, err)
 	}
-	page, err := text.Item(t.Context(), idx, books.Items[0].ID, "")
+	page, err := (text.Reader{Index: idx}).Item(t.Context(), books.Items[0].ID, "")
 	if err != nil || page.Text != "# 第一章\n朝の湖（みずうみ）。\n# 終章\nthe end\n完\n奥付\n" || page.NextCursor != "" {
 		t.Fatalf("page = %+v, %v", page, err)
 	}
@@ -91,7 +91,7 @@ func TestNarouReadsCurrentEpisodeFilesAndNotesInTOCOrder(t *testing.T) {
 	put(t, root, dir+"本文/1 旧.yaml", `element: {body: 旧版}`)
 	put(t, root, dir+"本文/1 夜.yaml", `element: {body: '<p>月</p>'}`)
 	put(t, root, dir+"Book.txt", "注記")
-	page, err := text.Item(t.Context(), scan(t, root), "narou:S:42", "")
+	page, err := (text.Reader{Index: scan(t, root)}).Item(t.Context(), "narou:S:42", "")
 	if err != nil || page.Text != "# 朝！\n前\n海\n後\n# 夜\n月\n" {
 		t.Fatalf("page = %+v, %v", page, err)
 	}
@@ -107,9 +107,11 @@ func TestSearchJoinsMatchingStoriesInRatingOrder(t *testing.T) {
 	put(t, root, "yukkuri/db/raw/1.html", "<table>"+row(1, 3)+row(2, 4)+row(3, 2)+"</table>")
 	put(t, root, "yukkuri/db/ss/00/1/index.txt", base64.StdEncoding.EncodeToString([]byte("川")))
 	put(t, root, "yukkuri/db/ss/00/2/index.txt", base64.StdEncoding.EncodeToString([]byte("風 &amp; 山<br />海")))
-	page, err := text.Search(t.Context(), scan(t, root), catalog.SearchParams{Collection: "yukkuri", Sort: "rating", MinRating: new(3)})
-	want := "# 旅2\n作者: 空\n日時: 2023-01-02 03:04:05\ngood: 4\n風 & 山\n海\n" +
-		"# 旅1\n作者: 空\n日時: 2023-01-02 03:04:05\ngood: 3\n川\n"
+	put(t, root, "yukkuri/db/ss/00/1/index.yaml", ":images: [sky.jpg]")
+	put(t, root, "yukkuri/db/ss/00/2/index.yaml", ":images: [a.jpg, b.jpg]")
+	page, err := (text.Reader{Index: scan(t, root)}).Search(t.Context(), catalog.SearchParams{Collection: "yukkuri", Sort: "rating", MinRating: new(3)})
+	want := "# 旅2\n作者: 空\n日時: 2023-01-02 03:04:05\ngood: 4\n風 & 山\n海\n［挿絵 1］\n［挿絵 2］\n" +
+		"# 旅1\n作者: 空\n日時: 2023-01-02 03:04:05\ngood: 3\n川\n［挿絵 1］\n"
 	if err != nil || page.Text != want {
 		t.Fatalf("page = %+v, %v", page, err)
 	}
@@ -121,17 +123,17 @@ func TestPagesRejoinWithoutSplittingUTF8AndRejectChangedText(t *testing.T) {
 	const source = "yukkuri/db/ss/00/1/index.txt"
 	body := strings.Repeat("朝🌅", 150000)
 	put(t, root, source, base64.StdEncoding.EncodeToString([]byte(body)))
-	idx := scan(t, root)
-	first, err := text.Item(t.Context(), idx, "yukkuri:1", "")
+	reader := text.Reader{Index: scan(t, root)}
+	first, err := reader.Item(t.Context(), "yukkuri:1", "")
 	if err != nil || first.NextCursor == "" || len(first.Text) > 1<<20 || !utf8.ValidString(first.Text) {
 		t.Fatalf("first page: %d bytes, cursor %q, %v", len(first.Text), first.NextCursor, err)
 	}
-	last, err := text.Item(t.Context(), idx, "yukkuri:1", first.NextCursor)
+	last, err := reader.Item(t.Context(), "yukkuri:1", first.NextCursor)
 	if err != nil || last.NextCursor != "" || first.Text+last.Text != "# 旅1\n作者: 空\n日時: 2023-01-02 03:04:05\ngood: 0\n"+body+"\n" {
 		t.Fatalf("incorrect join: %d + %d bytes, %v", len(first.Text), len(last.Text), err)
 	}
 	put(t, root, source, base64.StdEncoding.EncodeToString([]byte("夕"+body[len("朝"):])))
-	if _, err := text.Item(t.Context(), idx, "yukkuri:1", first.NextCursor); !errors.Is(err, text.ErrInvalidCursor) {
+	if _, err := reader.Item(t.Context(), "yukkuri:1", first.NextCursor); !errors.Is(err, text.ErrInvalidCursor) {
 		t.Fatalf("changed body: %v", err)
 	}
 }

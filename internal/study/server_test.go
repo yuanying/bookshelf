@@ -35,7 +35,9 @@ func TestStudyTools(t *testing.T) {
 		"narou/小説データ/S/43 Two/[雲] 二.mobi": "mobi",
 		"narou/.narou/database.yaml":      "1: {sitename: S, file_title: 42 Book, title: 海, author: 空}\n2: {sitename: S, file_title: 43 Two, title: 二, author: 雲}",
 		dir + "toc.yaml":                  `subtitles: [{index: 1, subtitle: 朝}]`,
-		dir + "本文/1 朝.yaml":               `element: {body: ` + body + `}`,
+		dir + "本文/1 朝.yaml":               `element: {body: '<img src="https://123.mitemin.net/userpageimage/viewimage/icode/12/"/>` + body + `<img src="挿絵/end.png"/>'}`,
+		dir + "挿絵/i12.jpg":                "first",
+		dir + "挿絵/end.png":                "last",
 	} {
 		path := filepath.Join(root, name)
 		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
@@ -116,8 +118,12 @@ func TestStudyTools(t *testing.T) {
 		detail := call(t, mana, "get_item", map[string]any{"id": hit["id"]})
 		for _, book := range []map[string]any{hit, detail} {
 			files, ok := book["files"].([]any)
-			if !ok || len(files) != 1 {
+			if !ok || len(files) != 2 {
 				t.Fatal(book)
+			}
+			plain := files[1].(map[string]any)
+			if plain["format"] != "txt" || plain["url"] != "https://books.example/files/items/narou:S:43.txt" {
+				t.Fatal(plain)
 			}
 			file := files[0].(map[string]any)
 			if len(file) != 2 || file["url"] != "https://books.example/files/items/narou:S:43.mobi" || file["format"] != "mobi" {
@@ -154,7 +160,7 @@ func TestStudyTools(t *testing.T) {
 			t.Fatal("missing text cursor")
 		}
 		last := call(t, mana, "get_text", map[string]any{"id": id, "cursor": cursor})
-		if last["next_cursor"] != nil || first["text"].(string)+last["text"].(string) != "# 朝\n"+body+"\n" {
+		if last["next_cursor"] != nil || first["text"].(string)+last["text"].(string) != "# 朝\n［挿絵 1: https://books.example/files/items/narou:S:42/images/1］\n"+body+"\n［挿絵 2: https://books.example/files/items/narou:S:42/images/2］\n" {
 			t.Fatal("pages did not rejoin")
 		}
 	})

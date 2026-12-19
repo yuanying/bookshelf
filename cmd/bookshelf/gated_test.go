@@ -198,7 +198,7 @@ func TestGatedSeparatesRelayResidentAndWebWriter(t *testing.T) {
 			t.Fatalf("tools/call: %d %s", w.Code, w.Body)
 		}
 		files := reply.Result.StructuredContent.Items[0].Files
-		if len(files) != 1 || len(files[0]) != 2 || files[0]["format"] != "epub" || files[0]["url"] != "https://books.fraction.jp/files/items/yukkuri:7.epub" {
+		if len(files) != 2 || len(files[0]) != 2 || files[0]["format"] != "epub" || files[0]["url"] != "https://books.fraction.jp/files/items/yukkuri:7.epub" {
 			t.Fatal(files)
 		}
 	})
