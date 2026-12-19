@@ -226,8 +226,9 @@ function Book({ book, url, at }: { book: Item; url: string; at: string | null })
       event.preventDefault();
     };
     addEventListener("keydown", key);
-    const target = at ? reading?.bookmarks.find(mark => mark.cfi === at)
-      ?? { cfi: at, fraction: reading?.last?.fraction ?? 0 } : reading?.last;
+    const target = at?.startsWith("toc:") ? at.slice(4)
+      : at ? reading?.bookmarks.find(mark => mark.cfi === at) ?? { cfi: at, fraction: reading?.last?.fraction ?? 0 }
+      : reading?.last;
     const start = last.current ?? target ?? (story ? 1 : null);
     openView(host, file, prefs, start, {
       place(next) {

@@ -137,7 +137,12 @@ export function Book({ id }: { id: string }) {
       {book.parts && book.parts.length > 0 && (
         <details className="contents">
           <summary>目次 <span className="count">{book.parts.length}</span></summary>
-          <ol>{book.parts.map(part => <li>{part.title}</li>)}</ol>
+          <ol>{book.parts.map(part => {
+            const target = book.collection === "kindle" ? part.id : part.epub_href;
+            return <li>{readable && target
+              ? <a href={href.read(id, "toc:" + target)}>{part.title}</a>
+              : part.title}</li>;
+          })}</ol>
         </details>
       )}
       <Reviews id={id} />

@@ -27,7 +27,7 @@ export const item = v.object({
   synopsis: v.optional(v.string()),
   sub: v.optional(v.string()),
   size: v.optional(v.string()),
-  parts: v.optional(v.array(v.object({ title: v.string() }))),
+  parts: v.optional(v.array(v.object({ id: v.string(), title: v.string(), epub_href: v.optional(v.string()) }))),
 });
 export type Item = v.InferOutput<typeof item>;
 export const review = v.object({
