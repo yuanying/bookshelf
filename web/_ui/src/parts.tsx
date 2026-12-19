@@ -8,25 +8,25 @@ import { plainTitle } from "./series";
 
 type Covered = { id: string; collection: Collection; title: string; authors: string[] | null; cover?: string | boolean };
 
-function hue(id: string) {
+function artwork(id: string) {
   let hash = 0;
   for (let i = 0; i < id.length; i++) hash = (hash * 31 + id.charCodeAt(i)) >>> 0;
-  return hash % 360;
+  return 1 + hash % 7;
 }
 
 /** The cover taken from the EPUB, over a drawn one that shows while it loads and when the book has none. */
 export function Cover({ book, width = 320 }: { book: Covered; width?: 160 | 320 | 640 }) {
-  const [broken, setBroken] = useState(false);
+  const [failed, setFailed] = useState("");
   const title = plainTitle(book.title);
-  const length = [...title].length;
+  const showCover = book.cover && failed !== book.id;
   return (
-    <span className="cover" data-kind={book.collection} style={{ "--hue": hue(book.id) }}>
-      <span className="cover-face" data-length={length <= 10 ? "short" : length <= 24 ? "medium" : "long"} aria-hidden="true">
-        <span className="cover-mark">{collectionNames[book.collection]}</span>
-        <span className="cover-title">{title}</span>
-        <span className="cover-author">{book.authors?.join("、")}</span>
-      </span>
-      {book.cover && !broken && <img src={coverURL(book.id, width)} alt="" loading="lazy" onError={() => setBroken(true)} />}
+    <span className="cover" aria-hidden="true">
+      {showCover
+        ? <img key={book.id} src={coverURL(book.id, width)} alt="" loading="lazy" decoding="async" onError={() => setFailed(book.id)} />
+        : <span className={"cover-face art" + artwork(book.id)}>
+          <span className="cover-title" data-long={[...title].length > 24}>{title}</span>
+          <i>栞</i>
+        </span>}
     </span>
   );
 }
