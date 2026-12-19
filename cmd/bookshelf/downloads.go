@@ -3,25 +3,34 @@ package main
 import (
 	"io"
 	"io/fs"
+	"log"
 	"mime"
 	"net/http"
 	"path"
+	"strings"
 
 	"github.com/yuanying/bookshelf/internal/catalog"
+	"github.com/yuanying/bookshelf/internal/epub"
 	"github.com/yuanying/bookshelf/internal/model"
 )
 
 func registerDownloads(mux *http.ServeMux, idx *catalog.Index) {
-	mux.HandleFunc("GET /api/bundle.epub", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("GET /files/bundle.epub", func(w http.ResponseWriter, r *http.Request) {
 		serveBundle(w, r, idx)
 	})
-	mux.HandleFunc("GET /api/items/{id}/download", func(w http.ResponseWriter, r *http.Request) {
-		item, err := idx.GetItem(r.Context(), model.ItemID(r.PathValue("id")))
+	mux.HandleFunc("GET /files/items/{name}", func(w http.ResponseWriter, r *http.Request) {
+		name := r.PathValue("name")
+		ext := path.Ext(name)
+		item, err := idx.GetItem(r.Context(), model.ItemID(strings.TrimSuffix(name, ext)))
 		if err != nil {
 			respond(w, nil, err)
 			return
 		}
-		format := model.Format(r.URL.Query().Get("format"))
+		format := model.Format(strings.TrimPrefix(ext, "."))
+		if item.Collection == model.CollectionYukkuri && format == model.FormatEPUB {
+			serveStory(w, r, idx, item)
+			return
+		}
 		for _, file := range item.Files {
 			if file.Format == format {
 				serveOriginal(w, r, idx.FS(), file)
@@ -30,6 +39,20 @@ func registerDownloads(mux *http.ServeMux, idx *catalog.Index) {
 		}
 		respond(w, nil, fs.ErrNotExist)
 	})
+}
+
+func serveStory(w http.ResponseWriter, r *http.Request, idx *catalog.Index, item model.Item) {
+	story := catalog.Hit{ID: item.ID, Title: item.Title, Authors: item.Authors, Collection: item.Collection, Date: item.Date, Rating: item.Rating, Tags: item.Tags}
+	attachment(w, model.FormatEPUB, strings.NewReplacer("/", "／", `\`, "＼").Replace(item.Title)+".epub")
+	if r.Method == http.MethodHead {
+		return
+	}
+	if err := epub.Write(r.Context(), w, idx.FS(), item.Title, []catalog.Hit{story}); err != nil {
+		if r.Context().Err() == nil {
+			log.Printf("story: %v", err)
+		}
+		panic(http.ErrAbortHandler)
+	}
 }
 
 var mediaTypes = map[model.Format]string{

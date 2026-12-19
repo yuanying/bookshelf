@@ -11,7 +11,7 @@
 
 ## Decision
 
-1. **家との契約。** 本棚の MCP は書斎 `study` の道具として mcp-relay 経由で出す。公開する道具は `search`、`get_item`、`get_text`、`list_reviews`、`write_review`、`delete_review` とする。検索結果には項目 ID とメタデータ、利用できる原本の本棚ルート相対パスを含める。原本のバイト列は返さない。
+1. **家との契約。** 本棚の MCP は書斎 `study` の道具として mcp-relay 経由で出す。公開する道具は `search`、`get_item`、`bundle_url`、`get_text`、`list_reviews`、`write_review`、`delete_review` とする。検索結果には項目 ID とメタデータ、ADR-0010 の Decision 項 1（書斎に渡す情報）で定めたダウンロード情報を含める。原本のバイト列は返さない。
 2. **中継の認証。** Web と同じポートの `https://books.fraction.jp/mcp` を使う。中継は gated 向けの ServiceAccount トークンを Bearer で送り、gated が TokenReview を行う。本棚はすべての要求で `Gated-Assertion` の署名、発行者、対象ホスト、有効期間を検証する。`sub` が設定した中継の主体と一致したときだけ要求を受け付ける。設定漏れや検証失敗なら拒否する。
    - mcp-relay の ADR-0006 が定める上流専用の audience とは異なり、本棚には gated の audience を使う。このトークンは gated 全体で認証に使える。中継の ServiceAccount に許可するのは `books.fraction.jp` の `/mcp` だけとし、専用の NetworkRoleBinding 以外にこの主体への NetworkRoleBinding を追加しない。
    - 本棚は中継の認証後にだけ `Kutara-Resident` と `Kutara-Room` を信頼する。初期化や一覧取得には住人 ID と部屋 ID を求めない。読み取りを含むすべての道具の呼び出しでは、両 ID が一意に確かめられ、部屋が書斎のときだけ実行する。書き手はその呼び出しの住人 ID とし、道具の引数では指定させない。ADR-0006 の Decision 項 1（Web の入口）で本人に割り当てた `yuanying` は住人 ID として受け付けない。
@@ -33,6 +33,8 @@
 - **住人ごとの個人用 MCP。** 住人を識別できるが、書斎にいるときだけ使える道具にはならない。
 
 ## Related ADRs
+
+- Superseded in part by: [ADR-0010 住人に原本と EPUB のダウンロード URL を渡す](0010-download-books-by-url.md)
 
 - Related: [mcp-relay ADR-0006 内部サービスには中継の ServiceAccount で接続し、道具の呼び出しに住人と部屋を添える](https://github.com/yuanying/mcp-relay/blob/v0.1.4/docs/adr/0006-authenticate-internal-services.md)（2026-12-18 確認）
 - Related: [ADR-0001 Go の単一バイナリに Preact の画面を埋め込む](0001-go-and-preact.md)

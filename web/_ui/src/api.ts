@@ -6,7 +6,7 @@ export type Collection = typeof collections[number];
 export const collectionNames: Record<Collection, string> = {
   kindle: "Kindle", narou: "なろう", yukkuri: "ゆっくり",
 };
-const file = v.object({ format: v.picklist(["epub", "mobi"]) });
+const file = v.object({ format: v.picklist(["epub", "mobi"]), url: v.string() });
 const hit = v.object({
   id: v.string(),
   collection: v.picklist(collections),
@@ -59,8 +59,7 @@ export function itemURL(id: string) {
 
 /** The EPUB the reader opens: the original, or one yukkuri story bound as a book. */
 export function readableURL(book: Hit) {
-  if (book.collection === "yukkuri") return itemURL(book.id) + "/story.epub";
-  return book.files?.some(file => file.format === "epub") ? itemURL(book.id) + "/download?format=epub" : null;
+  return book.files?.find(file => file.format === "epub")?.url ?? null;
 }
 
 class ApiError extends Error {}

@@ -59,7 +59,7 @@ func TestWebE2E(t *testing.T) {
 		})
 	}
 	addr := cmp.Or(os.Getenv("BOOKSHELF_E2E_LISTEN"), "127.0.0.1:19385")
-	server := &http.Server{Addr: addr, Handler: newHandler(idx, store, protection{web: asOwner}), ReadHeaderTimeout: 5 * time.Second}
+	server := &http.Server{Addr: addr, Handler: newHandler(idx, store, protection{web: asOwner, files: asOwner}, ""), ReadHeaderTimeout: 5 * time.Second}
 	ctx, stop := signal.NotifyContext(t.Context(), syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
 	go func() {

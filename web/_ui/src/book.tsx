@@ -89,19 +89,14 @@ export function Book({ id }: { id: string }) {
             <p className="quiet">EPUB が本棚にないため、ここでは読めません。</p>}
           {book.files?.length ? (
             <p className="row downloads">
-              <span className="quiet">原本をダウンロード</span>
+              <span className="quiet">{book.collection === "yukkuri" ? "この話を持ち出す" : "原本をダウンロード"}</span>
               {book.files.map(file => (
-                <a className="button small" key={file.format} href={itemURL(id) + "/download?format=" + file.format}>
+                <a className="button small" key={file.format} href={file.url}>
                   {file.format.toUpperCase()}
                 </a>
               ))}
             </p>
-          ) : book.collection === "yukkuri"
-            ? <p className="row downloads">
-              <span className="quiet">この話を持ち出す</span>
-              <a className="button small" href={itemURL(id) + "/story.epub"}>EPUB</a>
-            </p>
-            : <p className="quiet">ダウンロードできる原本はありません。</p>}
+          ) : <p className="quiet">ダウンロードできる原本はありません。</p>}
         </div>
       </div>
       {book.synopsis && <section>

@@ -44,7 +44,7 @@ make build
 
 `cmd/bookshelf` のハンドラと同じ検索・詳細取得を Go から `catalog.Index.Search` と `GetItem` で呼び出せます。
 
-- `GET /api/search` は `items` と、続きがあれば `next_cursor` を返します。各項目には `id`、`collection`、`title`、`authors`、`date`、`rating`、`files` が入り、タグがあれば `tags` も返します。ファイルの `path` は本棚ルートからの相対パスです。表紙のある EPUB には `cover` が入ります。
+- `GET /api/search` は `items` と、続きがあれば `next_cursor` を返します。各項目には `id`、`collection`、`title`、`authors`、`date`、`rating`、`files` が入り、タグがあれば `tags` も返します。`files` は形式 `format` と `/files/` で始まる `url` の一覧です。表紙のある EPUB には `cover` が入ります。
 - `GET /api/authors?collection=yukkuri` はその collection の著者を項目の多い順に返します。各著者は `name`、`count`、評価の合計 `rating`、最新の日付 `latest` を持ちます。`collection` は必須です。
 - `GET /api/items/{id}` は、あらすじ、タグ、目次などを含む詳細を返します。該当項目がなければ `404` です。
 - `GET /api/items/{id}/neighbors` は検索条件に合う yukkuri の話の中での位置 `position`（1 始まり）、総数 `total`、前後の話 `prev` と `next`（`id` と `title`）を返します。端では該当する側を省略します。`limit` と `cursor` は使えません。対象の話が条件に合わなければ `404` です。
@@ -64,11 +64,12 @@ make build
 
 ## ダウンロード
 
-- `GET /api/items/{id}/download?format=epub` は原本をそのまま返します。`files` にある形式（`epub`、`mobi`）を指定します。指定の形式がなければ `404` です。途中から再開するには `Range` を使います。
-- `GET /api/bundle.epub?collection=yukkuri&sort=rating&limit=100` は評価上位 100 件の SS を一冊の縦書き EPUB にまとめます。`collection=yukkuri` は必須です。語、著者、日付、最低評価、並び順は目録と同じです。
-- `limit` の代わりに `rank_from=101&rank_to=200` を指定すると、絞り込み後の 101 位から 200 位までを含めます。`cursor` は使えません。件数も順位も省略すると全件を対象にします。
+本人と住人は同じ URL を使います。本棚は `Gated-Assertion` の署名、発行者、対象ホスト、有効期間と主体の存在を確認し、失敗すると `401` を返します。`/files/` では書き手の対応表を使いません。gated の NetworkRoleBinding で住人の ServiceAccount に許可するのは `GET /files/*` だけです。
 
-- `GET /api/items/{id}/story.epub` は yukkuri の SS 一話を同じ形式の縦書き EPUB にします。読む画面が使います。yukkuri 以外の項目は `404` です。
+- `GET /files/items/{id}.{format}` は Kindle と narou の原本をそのまま返します。`files` にある形式（`epub`、`mobi`）を指定します。指定の形式がなければ `404` です。途中から再開するには `Range` を使います。
+- `GET /files/bundle.epub?collection=yukkuri&sort=rating&limit=100` は評価上位 100 件の SS を一冊の縦書き EPUB にまとめます。`collection=yukkuri` は必須です。語、著者、日付、最低評価、並び順は目録と同じです。
+- `limit` の代わりに `rank_from=101&rank_to=200` を指定すると、絞り込み後の 101 位から 200 位までを含めます。`cursor` は使えません。件数も順位も省略すると全件を対象にします。
+- `GET /files/items/yukkuri:7.epub` は yukkuri の項目 `yukkuri:7` を一話の縦書き EPUB にします。
 - `GET /api/items/{id}/cover` は EPUB の表紙画像を返します。OPF の `properties="cover-image"` か `<meta name="cover">` が指す画像です。表紙のない項目は `404` です。`w=160`、`320`、`640` を付けると、指定幅を超える JPEG、PNG、GIF は縮めた JPEG で返します。小さい画像や SVG、WebP は元のままです。それ以外の幅は `400` です。縮めた画像はメモリに保持します。応答には EPUB の更新時刻、サイズ、指定幅から作った `ETag` と `Cache-Control: private, max-age=86400` が付きます。
 
 一冊の上限は 500 件です。501 件以上を指定した場合や、全件取得で 500 件を超える場合は `400`、該当なしは `404` を返します。手元に本文のない SS は章に「本文未取得」と表示します。
@@ -98,14 +99,22 @@ Web と同じポートで Streamable HTTP の `https://books.fraction.jp/mcp` �
 1. 本棚に `BOOKSHELF_MCP_SUBJECT=system:serviceaccount:natsumi:mcp-relay` を設定します。`-mcp-subject` を指定すると環境変数より優先します。空なら MCP は無効です。中継の ServiceAccount を `BOOKSHELF_GATED_WRITERS` にも指定すると起動できません。
 2. gated で中継の ServiceAccount に許可するのは `books.fraction.jp` の `/mcp` だけです。専用の NetworkRole に `paths: ["/mcp"]` と `methods: ["POST"]` を指定し、NetworkRoleBinding で中継に割り当てます。トークンは gated 全体で認証に使えるため、この ServiceAccount に別の NetworkRoleBinding を追加しないでください。
 3. [mcp-relay の内部サービス](https://github.com/yuanying/mcp-relay/blob/v0.1.4/README.md#内部サービス本棚) に `url` として `https://books.fraction.jp/mcp` を指定します。中継の Pod に gated 向けのトークンを投影し、`token_file` にそのパスを指定します。例にある本棚専用の audience ではなく `https://auth.fraction.jp` を使います。公開証明書を検証するので `ca_file` は不要です。
+4. 住人にダウンロード URL を返すには、本棚に `BOOKSHELF_PUBLIC_URL=https://books.fraction.jp` を設定します。`-public-url` を優先します。パスやクエリのない HTTPS のオリジンを指定してください。不正な値では起動しません。未設定なら MCP は `url` を省略し、`bundle_url` は設定エラーを返します。
 
 gated が中継の Bearer トークンを TokenReview で確認します。本棚に TokenReview の権限は不要です。本棚はすべての MCP 要求で [Web と同じ署名検証](#web-の認証) を行います。`Gated-Assertion` の `sub` が中継の主体と一致しない場合は、本人でも `401` を返します。
 
 初期化と一覧取得には中継の認証だけが必要です。道具を使うときは [ADR-0005](docs/adr/0005-serve-mcp-in-study.md) に従い、中継が渡す `Kutara-Room: study` と `Kutara-Resident` の住人 ID も確認します。
 
-- `search` は目録と同じ検索条件で本を探します。`get_item` は検索結果の `id` から詳細を返します。
+- `search` は目録と同じ検索条件で本を探します。`get_item` は検索結果の `id` から詳細を返します。どちらも `files` に形式 `format` と絶対 URL `url` を返します。
+- `bundle_url` は [まとめ EPUB の条件](#ダウンロード)で絶対 URL を返します。例は `{"collection":"yukkuri","sort":"rating","rank_from":1,"rank_to":10}` です。該当件数の確認と EPUB の生成は取得時に行います。
 - `get_text` は `id` または yukkuri の検索条件を受け取ります。`next_cursor` がなくなるまで同じ条件で `cursor` に続きを指定し、各ページの `text` を順につなぎます。
 - `list_reviews` は `item_id` または `writer_id` で感想を一覧します。`write_review` は `item_id` と `body` で自分の感想を保存し、`delete_review` は `item_id` で自分の感想だけを削除します。
+
+住人の sandbox では、返された URL を `url` に入れて次のように保存します。`BOOKSHELF_TOKEN` は sandbox のサロゲートです。
+
+```sh
+curl -fsS -H "Authorization: Bearer $BOOKSHELF_TOKEN" -o book.epub "$url"
+```
 
 ## 開発とリリース
 

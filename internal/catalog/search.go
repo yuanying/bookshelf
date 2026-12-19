@@ -60,18 +60,9 @@ func (idx *Index) Stories(ctx context.Context, p SearchParams) ([]Hit, error) {
 
 // StoriesFrom starts at a one-based rank within the filtered search results.
 func (idx *Index) StoriesFrom(ctx context.Context, p SearchParams, first int) ([]Hit, error) {
-	const maxStories = 500
-	if first < 1 || p.Cursor != "" || p.Collection != "" && p.Collection != model.CollectionYukkuri {
-		return nil, ErrInvalidSearch
-	}
-	if p.Limit > maxStories {
-		return nil, ErrTooManyStories
-	}
-	p.Cursor = strconv.Itoa(first - 1)
-	p.Collection = model.CollectionYukkuri
-	all := p.Limit == 0
-	if all {
-		p.Limit = maxStories
+	p, all, err := storyParams(p, first)
+	if err != nil {
+		return nil, err
 	}
 	page, err := idx.search(ctx, p, maxStories)
 	if err != nil {
@@ -83,25 +74,41 @@ func (idx *Index) StoriesFrom(ctx context.Context, p SearchParams, first int) ([
 	return page.Items, nil
 }
 
+const maxStories = 500
+
+func storyParams(p SearchParams, first int) (SearchParams, bool, error) {
+	if first < 1 || p.Cursor != "" || p.Collection != "" && p.Collection != model.CollectionYukkuri {
+		return p, false, ErrInvalidSearch
+	}
+	if p.Limit > maxStories {
+		return p, false, ErrTooManyStories
+	}
+	p.Cursor = strconv.Itoa(first - 1)
+	p.Collection = model.CollectionYukkuri
+	all := p.Limit == 0
+	if all {
+		p.Limit = maxStories
+	}
+	return p, all, nil
+}
+
+// ValidateStories checks the selection without querying the index.
+func ValidateStories(p SearchParams, first int) error {
+	p, _, err := storyParams(p, first)
+	if err != nil {
+		return err
+	}
+	_, _, _, err = searchQuery(p, maxStories)
+	return err
+}
+
 var ErrTooManyStories = errors.New("more than 500 stories; narrow the search or set a limit")
 
 func (idx *Index) search(ctx context.Context, p SearchParams, maxLimit int) (Page, error) {
-	if p.Limit < 1 || p.Limit > maxLimit || p.MinRating != nil && *p.MinRating < 0 {
-		return Page{}, ErrInvalidSearch
-	}
-	var offset int
-	if p.Cursor != "" {
-		n, err := strconv.ParseInt(p.Cursor, 10, 32)
-		if err != nil || n < 0 {
-			return Page{}, ErrInvalidSearch
-		}
-		offset = int(n)
-	}
-	from, order, args, err := searchSQL(p)
+	sql, args, offset, err := searchQuery(p, maxLimit)
 	if err != nil {
 		return Page{}, err
 	}
-	sql := fmt.Sprintf("SELECT doc %s ORDER BY %s LIMIT ? OFFSET ?", from, order)
 	rows, err := idx.db.QueryContext(ctx, sql, append(args, p.Limit+1, offset)...)
 	if err != nil {
 		return Page{}, err
@@ -124,6 +131,26 @@ func (idx *Index) search(ctx context.Context, p SearchParams, maxLimit int) (Pag
 		page.Items = append(page.Items, hit)
 	}
 	return page, rows.Err()
+}
+
+func searchQuery(p SearchParams, maxLimit int) (string, []any, int, error) {
+	if p.Limit < 1 || p.Limit > maxLimit || p.MinRating != nil && *p.MinRating < 0 {
+		return "", nil, 0, ErrInvalidSearch
+	}
+	var offset int
+	if p.Cursor != "" {
+		n, err := strconv.ParseInt(p.Cursor, 10, 32)
+		if err != nil || n < 0 {
+			return "", nil, 0, ErrInvalidSearch
+		}
+		offset = int(n)
+	}
+	from, order, args, err := searchSQL(p)
+	if err != nil {
+		return "", nil, 0, err
+	}
+	sql := fmt.Sprintf("SELECT doc %s ORDER BY %s LIMIT ? OFFSET ?", from, order)
+	return sql, args, offset, nil
 }
 
 func searchSQL(p SearchParams) (string, string, []any, error) {

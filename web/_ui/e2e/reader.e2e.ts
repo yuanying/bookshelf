@@ -151,7 +151,7 @@ test("ゆっくりの話を読みながらその話の感想を書き、一覧�
 test("一度開いた本は、開き直すときに取り寄せ直さない", async ({ page }) => {
   const sent: number[] = [];
   page.on("response", response => {
-    if (response.url().includes("/download?format=epub")) sent.push(response.status());
+    if (response.url().includes("/files/items/") && response.url().endsWith(".epub")) sent.push(response.status());
   });
   await page.goto(voyage);
   await bookFrame(page);

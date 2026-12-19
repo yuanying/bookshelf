@@ -41,7 +41,7 @@ func coverShelf(t *testing.T) http.Handler {
 	if _, err := idx.Scan(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	return newHandler(idx, nil, protection{web: func(next http.Handler) http.Handler { return next }})
+	return newHandler(idx, nil, protection{web: func(next http.Handler) http.Handler { return next }}, "")
 }
 
 func TestNarouServesTheLegacyOPFCoverAlongsideYAMLMetadata(t *testing.T) {
@@ -147,10 +147,9 @@ func TestOneStoryOpensAsAVerticalBookWithItsIllustration(t *testing.T) {
 		"yukkuri/db/ss/00/7/index.txt":  base64.StdEncoding.EncodeToString([]byte(`朝<br>夕`)),
 		"yukkuri/db/ss/00/7/index.yaml": ":images: [丘.png]",
 		"yukkuri/db/ss/00/7/丘.png":      "image",
-		"kindle/雲.epub":                 string(fixtureEPUB(t, fixtureBook{title: "雲"})),
 	})
 	w := httptest.NewRecorder()
-	h.ServeHTTP(w, httptest.NewRequest("GET", "/api/items/yukkuri:7/story.epub", nil))
+	h.ServeHTTP(w, httptest.NewRequest("GET", "/files/items/yukkuri:7.epub", nil))
 	if w.Code != 200 || w.Header().Get("Content-Type") != "application/epub+zip" {
 		t.Fatalf("story = %d %s", w.Code, w.Body)
 	}
@@ -169,15 +168,11 @@ func TestOneStoryOpensAsAVerticalBookWithItsIllustration(t *testing.T) {
 		t.Fatalf("chapter = %s, %v", chapter, err)
 	}
 
-	w = httptest.NewRecorder()
-	h.ServeHTTP(w, httptest.NewRequest("GET", "/api/search?collection=kindle", nil))
-	var page catalog.Page
-	if err := json.Unmarshal(w.Body.Bytes(), &page); err != nil || len(page.Items) != 1 {
-		t.Fatalf("kindle = %s, %v", w.Body, err)
-	}
-	w = httptest.NewRecorder()
-	h.ServeHTTP(w, httptest.NewRequest("GET", "/api/items/"+string(page.Items[0].ID)+"/story.epub", nil))
-	if w.Code != 404 {
-		t.Fatalf("a book that is not a story = %d %s", w.Code, w.Body)
+	for _, old := range []string{"/api/items/yukkuri:7/story.epub", "/api/bundle.epub?collection=yukkuri"} {
+		w = httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest("GET", old, nil))
+		if w.Code != 404 {
+			t.Errorf("old endpoint %s = %d", old, w.Code)
+		}
 	}
 }
