@@ -1,28 +1,30 @@
 import { readFile } from "node:fs/promises";
 import { expect, test } from "@playwright/test";
 
-test("検索結果を縦一列のリストと横に並ぶアイコンに切り替えられる", async ({ page }) => {
-  await page.goto("/");
+test("検索結果を縦一列のリストと横に並ぶ表紙に切り替えられる", async ({ page }) => {
+  await page.goto("/?collection=kindle");
   const books = page.getByRole("listitem");
   const top = (index: number) => books.nth(index).evaluate(el => el.getBoundingClientRect().top);
   await page.getByRole("button", { name: "リスト" }).click();
   expect(await top(1)).toBeGreaterThan(await top(0));
-  await page.getByRole("button", { name: "アイコン" }).click();
+  await page.getByRole("button", { name: "表紙" }).click();
   expect(await top(1)).toBe(await top(0));
 });
 
-test("途中で表示件数を変えると絞り込みを保って先頭から指定件数を取得する", async ({ page }) => {
-  await page.goto("/?collection=yukkuri&cursor=2");
-  await expect(page.getByRole("listitem")).toHaveCount(4);
+test("続きを読み込んだあとで表示件数を変えると絞り込みを保って先頭から指定件数を取得する", async ({ page }) => {
+  await page.goto("/?collection=yukkuri");
+  await expect(page.getByRole("listitem")).toHaveCount(20);
+  await page.getByRole("button", { name: "さらに表示" }).click();
+  await expect(page.getByRole("listitem")).toHaveCount(36);
   const pending = page.waitForResponse("**/api/search?*");
   await page.getByLabel("表示件数").selectOption("50");
-  expect(new URL((await pending).url()).searchParams.get("limit")).toBe("50");
-  await expect(page.getByRole("listitem")).toHaveCount(6);
-  await expect(page).toHaveURL("/?collection=yukkuri");
+  const query = new URL((await pending).url()).searchParams;
+  expect([query.get("limit"), query.get("cursor"), query.get("collection")]).toEqual(["50", null, "yukkuri"]);
+  await expect(page.getByRole("listitem")).toHaveCount(36);
 });
 
 test("本棚を開き直すと表示形式と表示件数が復元される", async ({ page }) => {
-  await page.goto("/");
+  await page.goto("/?collection=kindle");
   await page.getByRole("button", { name: "リスト" }).click();
   await page.getByLabel("表示件数").selectOption("100");
   await page.reload();
@@ -56,17 +58,17 @@ test("検索結果から本を開き、他の人の感想を残して自分の�
 });
 
 test("詳細で選んだ形式の原本をダウンロードできる", async ({ page }) => {
-  await page.goto("/");
-  await page.getByRole("link", { name: /月の庭/ }).click();
+  await page.goto("/?item=" + encodeURIComponent("narou:カクヨム:123"));
   const pending = page.waitForEvent("download");
-  await page.getByRole("link", { name: "EPUB", exact: true }).click();
+  await page.getByRole("link", { name: "MOBI", exact: true }).click();
   const download = await pending;
-  expect(await readFile(await download.path(), "utf8")).toBe("epub fixture");
+  expect(await readFile(await download.path(), "utf8")).toBe("mobi fixture");
 });
 
 test("yukkuri の絞り込みと並びを順位指定の EPUB に引き継ぐ", async ({ page }, testInfo) => {
   await page.goto("/");
-  await page.getByRole("link", { name: "yukkuri", exact: true }).click();
+  await page.getByRole("link", { name: "ゆっくり", exact: true }).click();
+  await page.getByText("絞り込み").click();
   await page.getByLabel("著者").fill("青井");
   await page.getByLabel("開始日").fill("2024-01-01");
   await page.getByLabel("終了日").fill("2024-12-31");
@@ -74,6 +76,7 @@ test("yukkuri の絞り込みと並びを順位指定の EPUB に引き継ぐ", 
   await page.getByLabel("並び順").selectOption("rating");
   await page.getByRole("button", { name: "検索", exact: true }).click();
   await expect(page.getByLabel("並び順")).toHaveValue("rating");
+  await page.getByText("この並びを 1 冊の EPUB にまとめる").click();
   await page.getByLabel("順位の範囲").check();
   await page.getByLabel("開始順位").fill("2");
   await page.getByLabel("終了順位").fill("3");
@@ -86,4 +89,33 @@ test("yukkuri の絞り込みと並びを順位指定の EPUB に引き継ぐ", 
     collection: "yukkuri", author: "青井", date_from: "2024-01-01", date_to: "2024-12-31",
     min_rating: "5", sort: "rating", rank_from: "2", rank_to: "3",
   });
+});
+
+test("同じ著者の続き物は 1 つのシリーズにまとまり、巻の順に並ぶ", async ({ page }) => {
+  await page.goto("/?view=collections");
+  await page.getByRole("link", { name: /灯台守の航海日誌/ }).click();
+  await expect(page.getByRole("heading", { name: "灯台守の航海日誌 北洋測候所記録" })).toBeVisible();
+  await expect(page.getByRole("listitem").getByRole("strong")).toHaveText([
+    "灯台守の航海日誌 北洋測候所記録", "灯台守の航海日誌 北洋測候所記録II", "灯台守の航海日誌 北洋測候所記録III",
+  ]);
+});
+
+test("自分で作ったコレクションに入れた本が、コレクションの画面に並ぶ", async ({ page }) => {
+  await page.goto("/?item=" + encodeURIComponent("kindle:asin:B0FIXTURE8"));
+  await page.getByText("コレクションに追加").click();
+  await page.getByLabel("新しいコレクションの名前").fill("冬に読み返す");
+  await page.getByRole("button", { name: "作る" }).click();
+  await page.goto("/?view=collections");
+  await page.getByRole("link", { name: /冬に読み返す/ }).click();
+  await expect(page.getByRole("link", { name: /ここは夜明けの停車場/ })).toBeVisible();
+});
+
+test("EPUB から取り出した表紙が、表紙の一覧・リスト・本の詳細に出る", async ({ page }) => {
+  const shown = () => page.locator("img").first().evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0);
+  await page.goto("/?collection=kindle");
+  await expect.poll(shown).toBe(true);
+  await page.getByRole("button", { name: "リスト" }).click();
+  await expect.poll(shown).toBe(true);
+  await page.goto("/?item=" + encodeURIComponent("kindle:asin:B0FIXTURE6"));
+  await expect.poll(shown).toBe(true);
 });

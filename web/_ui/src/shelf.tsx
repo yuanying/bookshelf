@@ -1,78 +1,65 @@
 import { useState } from "preact/hooks";
 import { parse } from "valibot";
-import { collections, message, page, request, scan, useRequest, type Hit } from "./api";
+import {
+  collectionNames, collections, forget, load, message, page, request, scan, useRequest, type Collection, type Hit, type Page,
+} from "./api";
+import { forgetBooks, useBooks } from "./books";
 import { bundleHref } from "./bundle";
+import { statusNames, useLibrary, usePreference, type Library } from "./library";
+import { BookRow, BookTile, Cover, Empty, Progress } from "./parts";
+import { rememberQueue } from "./queue";
+import { href, navigate } from "./router";
+import { plainTitle, type Series } from "./series";
 
 const pageSizes = ["20", "50", "100"] as const;
 const views = ["grid", "list"] as const;
 
-function usePreference<T extends string>(key: string, choices: readonly [T, ...T[]]) {
-  const [value, setValue] = useState<T>(() => {
-    try {
-      const saved = localStorage.getItem(key);
-      return choices.find(choice => choice === saved) ?? choices[0];
-    } catch {
-      return choices[0];
-    }
-  });
-  function select(next: T) {
-    setValue(next);
-    try {
-      localStorage.setItem(key, next);
-    } catch {
-      // 保存を許可しないブラウザでも、この画面では切り替えられる。
-    }
-  }
-  return [value, select] as const;
-}
-
-export function searchParams(params: URLSearchParams) {
-  const search = new URLSearchParams();
-  for (const name of ["collection", "query", "author", "date_from", "date_to", "min_rating", "sort", "cursor"]) {
-    const value = params.get(name);
-    if (value) search.set(name, value);
-  }
-  return search;
-}
-
-export function firstPage(search: URLSearchParams) {
+function withParam(search: URLSearchParams, name: string, value: string) {
   const params = new URLSearchParams(search);
-  params.delete("cursor");
-  return params;
-}
-
-function collectionHref(search: URLSearchParams, collection: string) {
-  const params = firstPage(search);
-  if (collection) params.set("collection", collection);
-  else params.delete("collection");
-  if (collection !== "yukkuri") params.delete("min_rating");
-  return "/?" + params;
+  if (value) params.set(name, value);
+  else params.delete(name);
+  if (params.get("collection") !== "yukkuri") params.delete("min_rating");
+  return href.shelf(params);
 }
 
 function Filters({ search }: { search: URLSearchParams }) {
   const collection = search.get("collection");
-  const [sort, setSort] = useState(search.get("sort") ?? "relevance");
+  const narrowed = ["author", "date_from", "date_to", "min_rating"].some(name => search.has(name));
+  const [sort, setSort] = useState(search.get("sort") ?? "");
   return (
-    <form role="search" className="filters">
+    <form role="search" className="filters" key={search.toString()} onSubmit={event => {
+      event.preventDefault();
+      const params = new URLSearchParams();
+      for (const [name, value] of new FormData(event.currentTarget)) {
+        if (typeof value === "string" && value.trim()) params.set(name, value.trim());
+      }
+      navigate(href.shelf(params));
+    }}>
       {collection && <input type="hidden" name="collection" value={collection} />}
-      <label className="keyword">キーワード
-        <input type="search" name="query" placeholder="題・著者・あらすじ・タグ" defaultValue={search.get("query") ?? ""} />
-      </label>
-      <label>著者<input name="author" placeholder="完全一致" defaultValue={search.get("author") ?? ""} /></label>
-      <label>開始日<input name="date_from" type="date" defaultValue={search.get("date_from") ?? ""} /></label>
-      <label>終了日<input name="date_to" type="date" defaultValue={search.get("date_to") ?? ""} /></label>
-      {collection === "yukkuri" && (
-        <label>最低評価<input type="number" min="0" name="min_rating" defaultValue={search.get("min_rating") ?? ""} /></label>
-      )}
-      <label>並び順
-        <select name="sort" value={sort} onChange={e => setSort(e.currentTarget.value)}>
-          <option value="relevance">関連度順</option>
-          <option value="date">新しい順</option>
-          <option value="rating">高評価順</option>
-        </select>
-      </label>
-      <button className="action primary">検索</button>
-      <a className="action" href={collectionHref(new URLSearchParams(), collection ?? "")}>クリア</a>
+      <div className="search-line">
+        <input type="search" name="query" aria-label="キーワード" placeholder="題・著者・あらすじ・タグで探す"
+          defaultValue={search.get("query") ?? ""} />
+        <button className="button primary">検索</button>
+      </div>
+      <details className="more-filters" open={narrowed}>
+        <summary>絞り込み</summary>
+        <div className="filter-grid">
+          <label>著者<input name="author" placeholder="完全一致" defaultValue={search.get("author") ?? ""} /></label>
+          <label>開始日<input name="date_from" type="date" defaultValue={search.get("date_from") ?? ""} /></label>
+          <label>終了日<input name="date_to" type="date" defaultValue={search.get("date_to") ?? ""} /></label>
+          {collection === "yukkuri" && (
+            <label>最低評価<input type="number" min="0" name="min_rating" defaultValue={search.get("min_rating") ?? ""} /></label>
+          )}
+          <label>並び順
+            <select name="sort" value={sort} onChange={event => setSort(event.currentTarget.value)}>
+              <option value="">関連度順</option>
+              <option value="date">新しい順</option>
+              <option value="rating">高評価順</option>
+            </select>
+          </label>
+          <a className="button" href={href.shelf(collection ? { collection } : undefined)}>クリア</a>
+        </div>
+      </details>
     </form>
   );
 }
@@ -82,85 +69,191 @@ function Bundle({ search }: { search: URLSearchParams }) {
   const [top, setTop] = useState("100");
   const [from, setFrom] = useState("1");
   const [to, setTo] = useState("100");
-  const href = bundleHref(search, range ? { from: Number(from), to: Number(to) } : { top: Number(top) });
+  const link = bundleHref(search, range ? { from: Number(from), to: Number(to) } : { top: Number(top) });
   return (
-    <section className="bundle panel" aria-label="まとめ EPUB">
-      <label><input type="radio" name="mode" checked={!range} onChange={() => setRange(false)} /> 上位</label>
-      {!range && <label><input aria-label="上位件数" type="number" min="1" max="500" value={top}
-        onInput={e => setTop(e.currentTarget.value)} /> 件</label>}
-      <label><input type="radio" name="mode" checked={range} onChange={() => setRange(true)} /> 順位の範囲</label>
-      {range && <>
-        <label><input aria-label="開始順位" type="number" min="1" value={from}
-          onInput={e => setFrom(e.currentTarget.value)} /> 位から</label>
-        <label><input aria-label="終了順位" type="number" min="1" value={to}
-          onInput={e => setTo(e.currentTarget.value)} /> 位まで</label>
-      </>}
-      {href ? <a className="action primary" href={href}>EPUB にまとめる</a>
-        : <span role="alert">{range ? "順位は 1 以上の整数で昇順に、500 件以内で指定してください。" : "上位件数は 1 から 500 までの整数で指定してください。"}</span>}
-      <span className="notice">検索結果の先頭を 1 位として最大 500 件</span>
-    </section>
+    <details className="bundle">
+      <summary>この並びを 1 冊の EPUB にまとめる</summary>
+      <section className="bundle-body" aria-label="まとめ EPUB">
+        <label><input type="radio" name="mode" checked={!range} onChange={() => setRange(false)} /> 上位</label>
+        {!range && <label><input aria-label="上位件数" type="number" min="1" max="500" value={top}
+          onInput={event => setTop(event.currentTarget.value)} /> 件</label>}
+        <label><input type="radio" name="mode" checked={range} onChange={() => setRange(true)} /> 順位の範囲</label>
+        {range && <>
+          <label><input aria-label="開始順位" type="number" min="1" value={from}
+            onInput={event => setFrom(event.currentTarget.value)} /> 位から</label>
+          <label><input aria-label="終了順位" type="number" min="1" value={to}
+            onInput={event => setTo(event.currentTarget.value)} /> 位まで</label>
+        </>}
+        {link ? <a className="button primary" href={link}>EPUB にまとめる</a>
+          : <span role="alert">{range ? "順位は 1 以上の整数で昇順に、500 件以内で指定してください。" : "上位件数は 1 から 500 までの整数で指定してください。"}</span>}
+        <span className="quiet">検索結果の先頭を 1 位として最大 500 件。縦書き・右綴じ。</span>
+      </section>
+    </details>
   );
 }
 
-export function Metadata({ book }: { book: Hit }) {
-  return (
-    <span className="tile-meta metadata">
-      {book.authors?.length ? <span className="authors">{book.authors.join("、")}</span> : null}
-      {book.date && <time dateTime={book.date}>{new Date(book.date).toLocaleDateString("ja-JP", { timeZone: "Asia/Tokyo" })}</time>}
-      {book.rating != null && <span className="badge">評価 {book.rating}</span>}
-    </span>
-  );
-}
-
-function Results({ search, limit, view }: {
+function Results({ search, limit, view, library }: {
   search: URLSearchParams;
   limit: typeof pageSizes[number];
   view: typeof views[number];
+  library: Library;
 }) {
-  const query = new URLSearchParams(search);
-  query.set("limit", limit);
-  const result = useRequest("/api/search?" + query, page);
-  if (result.kind === "loading") return <p role="status">検索中…</p>;
-  if (result.kind === "error") return <p role="alert">{result.message}</p>;
-  const { items, next_cursor } = result.data;
-  const first = firstPage(search);
-  const next = new URLSearchParams(first);
-  if (next_cursor) next.set("cursor", next_cursor);
+  const first = useRequest(`/api/search?${search}&limit=${limit}`, page);
+  const [more, setMore] = useState<Page[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+  if (first.kind === "loading") return <p role="status" className="quiet">検索中…</p>;
+  if (first.kind === "error") return <p role="alert">{first.message}</p>;
+  const pages = [first.data, ...more];
+  const items = pages.flatMap(result => result.items);
+  const next = pages[pages.length - 1].next_cursor;
+  const remember = () => rememberQueue(search, items, next);
+  async function loadMore() {
+    setLoading(true);
+    setError("");
+    try {
+      const result = await load(`/api/search?${search}&limit=${limit}&cursor=${encodeURIComponent(next ?? "")}`, page);
+      setMore(loaded => [...loaded, result]);
+    } catch (error) {
+      setError(message(error));
+    } finally {
+      setLoading(false);
+    }
+  }
   return (
     <>
-      <p className="notice">このページに {items.length} 件</p>
-      {items.length === 0 && <p className="notice">条件に合う本がありません。</p>}
+      <p className="quiet result-count">{items.length} 件を表示{next ? "（続きあり）" : ""}</p>
+      {items.length === 0 && <Empty>条件に合う本がありません。</Empty>}
       {items.length > 0 && search.get("collection") === "yukkuri" && <Bundle search={search} />}
-      <ul className={`shelf-${view}`} role="list">
-        {items.map(book => (
-          <li key={book.id}>
-            <a className="tile" href={`/?item=${encodeURIComponent(book.id)}&${search}`}>
-              <span className="collection">{book.collection}</span>
-              <span className="tile-info">
-                <strong>{book.title}</strong>
-                <Metadata book={book} />
-                <span className="tile-meta formats">{book.files?.map(file =>
-                  <span className="badge" key={file.format}>{file.format.toUpperCase()}</span>)}</span>
+      {view === "grid"
+        ? <ul className="grid" role="list">{items.map(book =>
+          <li key={book.id} onClick={remember}><BookTile book={book} reading={library.readings[book.id]} /></li>)}</ul>
+        : <ul className="rows" role="list">{items.map(book =>
+          <li key={book.id}><BookRow book={book} reading={library.readings[book.id]} onOpen={remember} /></li>)}</ul>}
+      {error && <p role="alert">{error}</p>}
+      {next && <p className="more"><button className="button" disabled={loading} onClick={loadMore}>
+        {loading ? "読み込み中…" : "さらに表示"}</button></p>}
+    </>
+  );
+}
+
+function ContinueReading({ library }: { library: Library }) {
+  const reading = Object.values(library.readings)
+    .filter(record => record.status === "reading" && record.opened)
+    .sort((a, b) => (b.opened ?? "").localeCompare(a.opened ?? ""))
+    .slice(0, 4);
+  if (reading.length === 0) return null;
+  return (
+    <section className="shelf-section" aria-labelledby="continue">
+      <h2 className="section-title" id="continue">続きから読む</h2>
+      <ul className="continue" role="list">
+        {reading.map(record => (
+          <li key={record.book.id}>
+            <a className="continue-card" href={href.read(record.book.id)}>
+              <Cover book={record.book} width={160} />
+              <span className="continue-text">
+                <strong className="tile-title">{plainTitle(record.book.title)}</strong>
+                <span className="quiet">{record.last?.label || record.book.authors.join("、")}</span>
+                <Progress reading={record} />
+                {record.bookmarks.length > 0 && <span className="quiet">しおり {record.bookmarks.length}</span>}
               </span>
             </a>
           </li>
         ))}
       </ul>
-      <nav className="actions" aria-label="ページ送り">
-        {search.has("cursor") && <a className="action" href={"/?" + first}>最初のページ</a>}
-        {next_cursor && <a className="action" href={"/?" + next}>次のページ</a>}
-      </nav>
+    </section>
+  );
+}
+
+export function SeriesTile({ series, library }: { series: Series<Hit>; library: Library }) {
+  const finished = series.volumes.filter(volume => library.readings[volume.id]?.status === "finished").length;
+  return (
+    <a className="tile stack" href={href.collections({ series: series.key })}>
+      <span className="stack-covers">
+        {series.volumes.slice(0, 3).reverse().map(volume => <Cover key={volume.id} book={volume} />)}
+      </span>
+      <span className="tile-text">
+        <strong className="tile-title">{series.name}</strong>
+        <span className="tile-author">{series.author}</span>
+        <span className="quiet">全 {series.volumes.length} 冊{finished > 0 && ` · 読了 ${finished}`}</span>
+      </span>
+    </a>
+  );
+}
+
+function Home({ library, revision }: { library: Library; revision: number }) {
+  const { books, error } = useBooks(revision);
+  const stories = useRequest("/api/search?collection=yukkuri&sort=rating&limit=8", page);
+  if (error) return <p role="alert">{error}</p>;
+  if (!books) return <p role="status" className="quiet">本棚を読み込んでいます…</p>;
+  const of = (collection: Collection) => books.all.filter(book => book.collection === collection);
+  const newest = (a: Hit, b: Hit) => (b.date ?? "").localeCompare(a.date ?? "");
+  const kindle = of("kindle");
+  const singles = kindle.filter(book => !books.seriesOf.has(book.id)).sort(newest);
+  const series = books.series.filter(found => found.volumes[0].collection === "kindle");
+  const narou = of("narou").sort(newest);
+  const others = [...of("tech"), ...of("comics")];
+  return (
+    <>
+      <ContinueReading library={library} />
+      {kindle.length > 0 && <section className="shelf-section" aria-labelledby="shelf-kindle">
+        <h2 className="section-title" id="shelf-kindle">
+          <a href={href.shelf({ collection: "kindle" })}>Kindle の小説</a> <span className="count">{kindle.length}</span>
+        </h2>
+        <ul className="grid" role="list">
+          {series.map(found => <li key={found.key}><SeriesTile series={found} library={library} /></li>)}
+          {singles.map(book => <li key={book.id}><BookTile book={book} reading={library.readings[book.id]} /></li>)}
+        </ul>
+      </section>}
+      {narou.length > 0 && <section className="shelf-section" aria-labelledby="shelf-narou">
+        <h2 className="section-title" id="shelf-narou">
+          <a href={href.shelf({ collection: "narou", sort: "date" })}>なろうの作品</a> <span className="count">{narou.length}</span>
+        </h2>
+        <ul className="grid" role="list">
+          {narou.slice(0, 12).map(book => <li key={book.id}><BookTile book={book} reading={library.readings[book.id]} /></li>)}
+        </ul>
+        {narou.length > 12 && <p className="more"><a className="button" href={href.shelf({ collection: "narou", sort: "date" })}>すべての作品</a></p>}
+      </section>}
+      {stories.kind === "ready" && stories.data.items.length > 0 && <section className="shelf-section" aria-labelledby="shelf-yukkuri">
+        <h2 className="section-title" id="shelf-yukkuri">
+          <a href={href.shelf({ collection: "yukkuri", sort: "rating" })}>ゆっくりの短編</a>
+        </h2>
+        <p className="row links">
+          <a className="chip" href={href.shelf({ collection: "yukkuri", sort: "rating" })}>高評価順</a>
+          <a className="chip" href={href.shelf({ collection: "yukkuri", sort: "date" })}>新しい順</a>
+          <a className="chip" href={href.collections() + "#authors"}>作者から選ぶ</a>
+          <a className="chip" href={href.collections({ status: "want" })}>{statusNames.want}</a>
+        </p>
+        <ul className="rows" role="list">
+          {stories.data.items.map(book => <li key={book.id}>
+            <BookRow book={book} reading={library.readings[book.id]}
+              onOpen={() => rememberQueue(new URLSearchParams({ collection: "yukkuri", sort: "rating" }), stories.data.items, stories.data.next_cursor)} />
+          </li>)}
+        </ul>
+      </section>}
+      {others.length > 0 && <section className="shelf-section" aria-labelledby="shelf-others">
+        <h2 className="section-title" id="shelf-others">技術書とコミック <span className="count">{others.length}</span></h2>
+        <p className="quiet">ここでは読めません。詳細から原本をダウンロードできます。</p>
+        <ul className="rows" role="list">
+          {others.map(book => <li key={book.id}><BookRow book={book} /></li>)}
+        </ul>
+      </section>}
     </>
   );
 }
 
-export function Shelf({ search, onFirstPage }: { search: URLSearchParams; onFirstPage: () => void }) {
-  const [view, setView] = usePreference("bookshelf.view", views);
+export function Shelf({ search }: { search: URLSearchParams }) {
+  const collection = search.get("collection") ?? "";
+  // Twelve thousand short stories read better as a list. Books default to their covers.
+  const [bookView, setBookView] = usePreference("bookshelf.view", views);
+  const [storyView, setStoryView] = usePreference("bookshelf.view.yukkuri", ["list", "grid"]);
+  const [view, setView] = collection === "yukkuri" ? [storyView, setStoryView] : [bookView, setBookView];
   const [limit, setLimit] = usePreference("bookshelf.limit", pageSizes);
   const [status, setStatus] = useState("");
   const [scanning, setScanning] = useState(false);
   const [revision, setRevision] = useState(0);
-  const collection = search.get("collection") ?? "";
+  const library = useLibrary();
+  const home = search.size === 0;
   async function rescan() {
     setScanning(true);
     setStatus("索引を読み直しています…");
@@ -168,6 +261,8 @@ export function Shelf({ search, onFirstPage }: { search: URLSearchParams; onFirs
       const response = await request("/api/scan", { method: "POST" });
       const { updated, removed } = parse(scan, await response.json());
       setStatus(`索引を読み直しました。更新 ${updated} 件、削除 ${removed} 件。`);
+      forget("/api/");
+      forgetBooks();
       setRevision(n => n + 1);
     } catch (error) {
       setStatus(message(error));
@@ -176,38 +271,36 @@ export function Shelf({ search, onFirstPage }: { search: URLSearchParams; onFirs
     }
   }
   return (
-    <div className="shelf-layout">
-      <nav className="shelf-sidebar" aria-label="コレクション">
-        <p className="eyebrow">Library roots</p>
+    <div className="page">
+      <Filters search={search} />
+      <nav className="tabs" aria-label="本の種類">
         {["", ...collections].map(name => (
-          <a key={name} href={collectionHref(search, name)} aria-current={name === collection ? "page" : undefined}>
-            {name || "すべて"}
+          <a key={name} href={withParam(search, "collection", name)} aria-current={name === collection ? "page" : undefined}>
+            {name ? collectionNames[name as Collection] : "すべて"}
           </a>
         ))}
       </nav>
-      <section>
-        <p className="eyebrow">Library index</p>
-        <div className="shelf-heading">
-          <h1>{collection || "本棚"}</h1>
-          <button className="action" disabled={scanning} onClick={rescan}>索引をいま読み直す</button>
-        </div>
-        <p role="status" className="notice">{status}</p>
-        <Filters search={search} />
-        <div className="grid-head">
-          <h2>検索結果</h2>
-          <div className="view-options">
-            <button className="action" aria-pressed={view === "grid"} onClick={() => setView("grid")}>アイコン</button>
-            <button className="action" aria-pressed={view === "list"} onClick={() => setView("list")}>リスト</button>
-            <label>表示件数 <select value={limit} onChange={e => {
-              setLimit(pageSizes[e.currentTarget.selectedIndex]);
-              onFirstPage();
-            }}>
+      {home ? <Home library={library} revision={revision} /> : <>
+        <div className="result-head">
+          <h1>{search.get("author") ?? (collection ? collectionNames[collection as Collection] : "検索結果")}</h1>
+          <div className="row view-options">
+            <span className="segmented" role="group" aria-label="表示形式">
+              <button aria-pressed={view === "grid"} onClick={() => setView("grid")}>表紙</button>
+              <button aria-pressed={view === "list"} onClick={() => setView("list")}>リスト</button>
+            </span>
+            <label className="inline">表示件数 <select value={limit}
+              onChange={event => setLimit(pageSizes[event.currentTarget.selectedIndex])}>
               {pageSizes.map(size => <option value={size} key={size}>{size} 件</option>)}
             </select></label>
           </div>
         </div>
-        <Results key={revision} search={search} limit={limit} view={view} />
-      </section>
+        <Results key={`${revision} ${limit} ${search}`} search={search} limit={limit} view={view} library={library} />
+      </>}
+      <footer className="shelf-foot row">
+        <button className="button small" disabled={scanning} onClick={rescan}>索引をいま読み直す</button>
+        <span role="status" className="quiet">{status}</span>
+        <a className="quiet end" href={href.reviews(true)}>本が見つからない感想</a>
+      </footer>
     </div>
   );
 }

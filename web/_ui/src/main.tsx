@@ -1,79 +1,45 @@
 import { render } from "preact";
-import { useState } from "preact/hooks";
-import { item, itemURL, useRequest } from "./api";
-import { Reviews } from "./reviews";
-import { firstPage, Metadata, searchParams, Shelf } from "./shelf";
+import { useEffect } from "preact/hooks";
+import { Book } from "./book";
+import { Collections } from "./collections";
+import { usePreference } from "./library";
+import { Reader } from "./reader/reader";
+import { ReviewsPage } from "./reviews";
+import { href, useRoute } from "./router";
+import { Shelf } from "./shelf";
 import "./style.css";
 
-function Book({ id }: { id: string }) {
-  const result = useRequest(itemURL(id), item);
-  if (result.kind === "loading") return <p role="status">本を読み込んでいます…</p>;
-  if (result.kind === "error") return <p role="alert">{result.message}</p>;
-  const book = result.data;
-  return (
-    <>
-      <p className="eyebrow">{book.collection}</p>
-      <h1>{book.title}</h1>
-      {book.sub && <p>{book.sub}</p>}
-      <Metadata book={book} />
-      {book.publisher && <p>{book.publisher}</p>}
-      {book.tags && <p className="notice">{book.tags.join(" · ")}</p>}
-      {book.files?.length ? (
-        <div className="actions">
-          <span className="notice">原本をダウンロード</span>
-          {book.files.map(file => (
-            <a className="action primary" key={file.format} href={itemURL(id) + "/download?format=" + file.format}>
-              {file.format.toUpperCase()}
-            </a>
-          ))}
-        </div>
-      ) : <p className="notice">ダウンロードできる原本はありません。</p>}
-      {book.synopsis && <>
-        <div className="grid-head"><h2>あらすじ</h2></div>
-        <p className="prose">{book.synopsis}</p>
-      </>}
-      {book.parts && (
-        <details className="panel">
-          <summary>目次 · {book.parts.length} 件</summary>
-          <ol>{book.parts.map(part => <li>{part.title}</li>)}</ol>
-        </details>
-      )}
-      <Reviews id={id} />
-    </>
-  );
-}
+const appearances = ["auto", "light", "dark"] as const;
+const appearanceNames = { auto: "自動", light: "明るい", dark: "暗い" };
 
 function App() {
-  const params = new URLSearchParams(location.search);
-  const [search, setSearch] = useState(() => searchParams(params));
-  function resetPage() {
-    if (!search.has("cursor")) return;
-    const first = firstPage(search);
-    history.replaceState(null, "", "/?" + first);
-    setSearch(first);
-  }
-  const id = params.get("item");
-  const missing = params.has("missing");
+  const route = useRoute();
+  const [appearance, setAppearance] = usePreference("bookshelf.appearance", appearances);
+  useEffect(() => {
+    document.documentElement.dataset.appearance = appearance;
+  }, [appearance]);
+  if (route.page === "read") return <Reader id={route.id} at={route.at} />;
+  const section = route.page === "item" ? "shelf" : route.page;
   return (
     <>
       <a href="#main" className="skip">本文へ</a>
       <header className="topbar">
-        <div className="bar-inner">
-          <a href="/" className="brand"><span aria-hidden="true">▥</span> bookshelf</a>
-          <span className="edition">資料室</span>
-          <a className="notice" href={`/?missing&${search}`}>本が見つからない感想</a>
-        </div>
+        <a href="/" className="brand"><span className="brand-mark" aria-hidden="true" />本棚</a>
+        <nav className="sections" aria-label="画面">
+          <a href="/" aria-current={section === "shelf" ? "page" : undefined}>本棚</a>
+          <a href={href.collections()} aria-current={section === "collections" ? "page" : undefined}>コレクション</a>
+          <a href={href.reviews()} aria-current={section === "reviews" ? "page" : undefined}>感想</a>
+        </nav>
+        <button className="button small appearance" title="画面の明るさ"
+          onClick={() => setAppearance(appearances[(appearances.indexOf(appearance) + 1) % appearances.length])}>
+          {appearanceNames[appearance]}
+        </button>
       </header>
-      <main className="catalog-view" id="main">
-        {id || missing ? (
-          <div className="detail">
-            <nav aria-label="パンくず"><ol className="breadcrumbs">
-              <li><a href={"/?" + search}>本棚に戻る</a></li>
-              <li aria-current="page">{missing ? "感想" : "本の詳細"}</li>
-            </ol></nav>
-            {missing ? <><h1>本が見つからない感想</h1><Reviews /></> : id && <Book id={id} />}
-          </div>
-        ) : <Shelf search={search} onFirstPage={resetPage} />}
+      <main id="main">
+        {route.page === "item" ? <Book key={route.id} id={route.id} />
+          : route.page === "collections" ? <Collections series={route.series} shelf={route.shelf} status={route.status} />
+            : route.page === "reviews" ? <ReviewsPage missing={route.missing} />
+              : <Shelf search={route.search} />}
       </main>
     </>
   );

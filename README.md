@@ -17,6 +17,8 @@ make build
 
 [http://127.0.0.1:8080](http://127.0.0.1:8080) を開きます。`curl --fail http://127.0.0.1:8080/healthz` は `ok` を返します。別のアドレスで待ち受けるには `BOOKSHELF_LISTEN` または `-listen` を使います。両方指定した場合は `-listen` が優先されます。`./bin/bookshelf -version` でバイナリの版を表示できます。
 
+本棚を用意せずに画面を試すには `make demo` を実行します。合成の本棚を作り、認証なしで [http://127.0.0.1:18082](http://127.0.0.1:18082) に書き手 `yuanying` として出します。待ち受けるアドレスは `DEMO_LISTEN` で変えられます。`make demo DEMO_BOOKS="$HOME/shared/data/books"` は実際の本棚を読み取り専用で出します。どちらも索引と感想は一時ディレクトリに置き、終了すると消えます。
+
 `-reviews` は感想を保存する SQLite ファイルです。既定は `bookshelf-reviews.db` で、環境変数は `BOOKSHELF_REVIEWS` です。索引とは別のファイルを本棚の外の永続領域に置き、バックアップしてください。原本から感想は復元できません。
 
 ## Web の認証
@@ -25,11 +27,21 @@ make build
 
 本棚は [gated の検証手順](https://github.com/yuanying/gated/blob/3316d85068736def6747669553cd23844579d3d3/docs/backend-assertion.md) に従います。`Gated-Assertion` の `kid` に対応する Ed25519 公開鍵を `https://auth.fraction.jp/__gated/jwks.json` から取得し、5 分間保存します。未知の `kid` による再取得は 15 秒に 1 回までです。署名、`iss` が `https://auth.fraction.jp`、`aud` が `books.fraction.jp`、発行時刻と期限、`sub` の対応を確認できなければ `401` を返します。
 
+## Web の画面
+
+- **本棚。** 読みかけの本、Kindle の小説、なろうの作品、ゆっくりの短編の順に並べます。語と種類で探し、著者、日付、評価で絞り込みます。表紙の一覧とリストを切り替えられます。
+- **読む。** Kindle と narou の EPUB、ゆっくりの短編をブラウザで縦書き・右綴じで読みます。組版には [foliate-js](https://github.com/johnfactotum/foliate-js) を使います。横書き、スクロール、文字の大きさ、行間、書体、紙の色を選べます。目次、本文の検索、しおり、感想は読む画面の横に開きます。技術書とコミックは読めません。
+- **しおり、読書の状態、自分で作ったコレクション。** いまはブラウザの `localStorage` に保存します。別の端末には引き継ぎません。
+- **コレクション。** 同じ著者で書名の先頭か末尾が共通する本をシリーズにまとめます。ゆっくりの短編は作者でまとめます。
+
+読む画面は EPUB のページを同じオリジンのフレームに表示します。本に入っているスクリプトを動かさないよう、画面には `script-src 'self'` の Content-Security-Policy を付けて配信します。
+
 ## 目録の JSON API
 
 `cmd/bookshelf` のハンドラと同じ検索・詳細取得を Go から `catalog.Index.Search` と `GetItem` で呼び出せます。
 
-- `GET /api/search` は `items` と、続きがあれば `next_cursor` を返します。各項目には `id`、`collection`、`title`、`authors`、`date`、`rating`、`files` が入り、タグがあれば `tags` も返します。ファイルの `path` は本棚ルートからの相対パスです。
+- `GET /api/search` は `items` と、続きがあれば `next_cursor` を返します。各項目には `id`、`collection`、`title`、`authors`、`date`、`rating`、`files` が入り、タグがあれば `tags` も返します。ファイルの `path` は本棚ルートからの相対パスです。表紙のある EPUB には `cover` が入ります。
+- `GET /api/authors?collection=yukkuri` はその collection の著者を項目の多い順に返します。各著者は `name`、`count`、評価の合計 `rating`、最新の日付 `latest` を持ちます。`collection` は必須です。
 - `GET /api/items/{id}` は、あらすじ、タグ、目次などを含む詳細を返します。該当項目がなければ `404` です。
 - `POST /api/scan` は差分を取り込み、collection ごとの `counts`、追加と更新の合計 `updated`、削除件数 `removed` を返します。走査中なら `409` です。
 
@@ -51,6 +63,9 @@ make build
 - `GET /api/bundle.epub?collection=yukkuri&sort=rating&limit=100` は評価上位 100 件の SS を一冊の縦書き EPUB にまとめます。`collection=yukkuri` は必須です。語、著者、日付、最低評価、並び順は目録と同じです。
 - `limit` の代わりに `rank_from=101&rank_to=200` を指定すると、絞り込み後の 101 位から 200 位までを含めます。`cursor` は使えません。件数も順位も省略すると全件を対象にします。
 
+- `GET /api/items/{id}/story.epub` は yukkuri の SS 一話を同じ形式の縦書き EPUB にします。読む画面が使います。yukkuri 以外の項目は `404` です。
+- `GET /api/items/{id}/cover` は EPUB の表紙画像を返します。OPF の `properties="cover-image"` か `<meta name="cover">` が指す画像です。表紙のない項目は `404` です。`w=160`、`320`、`640` を付けると、その幅に縮めた JPEG を返します。それ以外の幅は `400` です。縮めた画像はメモリに保持します。応答には EPUB の更新時刻とサイズから作った `ETag` と `Cache-Control: private, max-age=86400` が付きます。
+
 一冊の上限は 500 件です。501 件以上を指定した場合や、全件取得で 500 件を超える場合は `400`、該当なしは `404` を返します。手元に本文のない SS は章に「本文未取得」と表示します。
 
 ## 本文の JSON API
@@ -64,6 +79,7 @@ make build
 
 - `GET /api/items/{id}/reviews` はその項目への全員の感想を返します。
 - `GET /api/writers/{writer}/reviews` はその書き手の感想を返します。
+- `GET /api/reviews` は全員の感想を新しい順に 50 件まで返します。
 - `PUT /api/items/{id}/review` に `{"body":"読んだ感想"}` を送ると、自分の感想を追加または上書きし、保存した感想を返します。本文は UTF-8 で 65,536 バイトまでです。空白だけの本文や書き手などの余分なフィールドは `400`、索引にない項目は `404` です。
 - `DELETE /api/items/{id}/review` は自分の感想だけを削除して `204` を返します。元の本がなくても削除できます。
 

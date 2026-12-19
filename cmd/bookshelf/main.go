@@ -123,9 +123,21 @@ func newHandler(idx *catalog.Index, store *reviews.Store, protect protection) ht
 	public.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = fmt.Fprintln(w, "ok")
 	})
-	public.Handle("GET /", http.FileServerFS(web.Assets()))
+	public.Handle("GET /", withoutForeignScripts(http.FileServerFS(web.Assets())))
 	mux.Handle("/", public)
 	return mux
+}
+
+// The reader renders EPUB pages in same-origin frames, which inherit this policy.
+// It keeps a book's own scripts from running with the owner's session.
+func withoutForeignScripts(next http.Handler) http.Handler {
+	const policy = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' blob:; " +
+		"img-src 'self' blob: data:; font-src 'self' blob: data:; media-src 'self' blob:; frame-src blob:; " +
+		"object-src 'none'; base-uri 'none'; form-action 'self'"
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Security-Policy", policy)
+		next.ServeHTTP(w, r)
+	})
 }
 
 func unauthorized(w http.ResponseWriter, _ *http.Request) {
