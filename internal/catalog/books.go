@@ -20,7 +20,7 @@ func ignored(name string) bool {
 var kindleASIN = regexp.MustCompile(`^B0[A-Z0-9]{8}$`)
 
 func (s *scan) kindleBook(item model.Item) (model.Item, error) {
-	return cachedFile(s, item.Files[0].Path, "opf2:", func() (model.Item, error) {
+	return cachedFile(s, item.Files[0].Path, "opf3:", func() (model.Item, error) {
 		if err := s.epub(&item); err != nil {
 			return model.Item{}, err
 		}
