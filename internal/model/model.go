@@ -33,8 +33,9 @@ type File struct {
 
 // Part is a table of contents entry. ID is opaque and scoped to the item.
 type Part struct {
-	ID    string `json:"id"`
-	Title string `json:"title"`
+	ID       string `json:"id"`
+	Title    string `json:"title"`
+	EPUBHref string `json:"epub_href,omitempty"`
 }
 
 type Item struct {

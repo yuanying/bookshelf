@@ -131,7 +131,7 @@ export async function restoreLocation(view: View, target: Target) {
   if (!resolved || !view.book.sections[resolved.index]) await view.goToFraction(target.fraction);
 }
 
-export async function openView(stage: HTMLElement, file: Blob, prefs: ReaderPrefs, start: Target | number | null, handlers: Handlers) {
+export async function openView(stage: HTMLElement, file: Blob, prefs: ReaderPrefs, start: Target | number | string | null, handlers: Handlers) {
   const view = document.createElement("foliate-view") as View;
   stage.replaceChildren(view);
   await view.open(new File([file], "book.epub", { type: "application/epub+zip" }));
@@ -202,7 +202,9 @@ export async function openView(stage: HTMLElement, file: Blob, prefs: ReaderPref
   // the first page is still loading, it reads a body that is not there yet.
   await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
   if (start && typeof start === "object") await restoreLocation(view, start);
-  else if (start !== null && start > 0) await view.goTo(start);
+  else if (typeof start === "string") {
+    if (!await view.goTo(start)) await view.init({ showTextStart: false });
+  } else if (start !== null && start > 0) await view.goTo(start);
   else await view.init({ showTextStart: false });
   return view;
 }

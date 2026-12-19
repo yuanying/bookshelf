@@ -96,21 +96,35 @@ func (idx *Index) OpenEpisodes(ctx context.Context, id model.ItemID) (*Episodes,
 }
 
 // A missing or incomplete conversion must not hide the original YAML novel.
-func (s *scan) narouCover(name string) string {
+func (s *scan) narouEPUB(name string, item *model.Item) {
 	f, err := s.fs.Open(name)
 	if err != nil {
-		return ""
+		return
 	}
 	defer func() { _ = f.Close() }()
 	book, err := ReadEPUB(f)
 	if err != nil {
-		return ""
+		return
 	}
-	cover, err := book.CoverImage()
-	if err != nil {
-		return ""
+	if cover, err := book.CoverImage(); err == nil {
+		item.Cover = cover.Name
 	}
-	return cover.Name
+
+	byTitle := make(map[string][]string)
+	for _, entry := range book.toc {
+		title := strings.Join(strings.Fields(entry.Title), " ")
+		byTitle[title] = append(byTitle[title], entry.ID)
+	}
+	for i, part := range item.Parts {
+		title := strings.Join(strings.Fields(part.Title), " ")
+		for _, key := range []string{title, fmt.Sprintf("第%d話 %s", i+1, title)} {
+			if links := byTitle[key]; len(links) > 0 {
+				item.Parts[i].EPUBHref = links[0]
+				byTitle[key] = links[1:]
+				break
+			}
+		}
+	}
 }
 
 func (s *scan) narou() error {
@@ -151,20 +165,20 @@ func (s *scan) narou() error {
 		if err != nil {
 			return err
 		}
-		if err := s.add(item, "cover:"+stamp, func(it *model.Item) error {
+		if err := s.add(item, "toc:"+stamp, func(it *model.Item) error {
 			contents, err := readTOC(s.fs, toc)
 			if err != nil {
 				return err
 			}
 			it.Synopsis = contents.Story
-			for _, file := range it.Files {
-				if file.Format == model.FormatEPUB {
-					it.Cover = s.narouCover(file.Path)
-					break
-				}
-			}
 			for _, episode := range contents.Subtitles {
 				it.Parts = append(it.Parts, model.Part{ID: episode.Index, Title: episode.Subtitle})
+			}
+			for _, file := range it.Files {
+				if file.Format == model.FormatEPUB {
+					s.narouEPUB(file.Path, it)
+					break
+				}
 			}
 			return nil
 		}); err != nil {

@@ -53,15 +53,20 @@ func publicationDate(value string) *time.Time {
 }
 
 func archivePath(base, href string) string {
+	file, _ := archiveReference(base, href)
+	return file
+}
+
+func archiveReference(base, href string) (string, string) {
 	u, err := url.Parse(href)
 	if err != nil || u.IsAbs() || u.Host != "" || u.Path == "" || path.IsAbs(u.Path) {
-		return ""
+		return "", ""
 	}
 	name := path.Join(path.Dir(base), u.Path)
 	if !fs.ValidPath(name) {
-		return ""
+		return "", ""
 	}
-	return name
+	return name, u.Fragment
 }
 
 func readXML(book *zip.Reader, name string, target any) error {
@@ -78,6 +83,7 @@ func readXML(book *zip.Reader, name string, target any) error {
 type EPUB struct {
 	*zip.Reader
 	Spine []Chapter
+	toc   []model.Part
 	pkg   opf
 	cover string
 }
@@ -85,7 +91,6 @@ type EPUB struct {
 type Chapter struct {
 	Path  string
 	Title string
-	id    string
 }
 
 func (c Chapter) Resolve(href string) string {
@@ -139,20 +144,36 @@ func ReadEPUB(f fs.File) (*EPUB, error) {
 		}
 	}
 	labels := make(map[string]string)
-	if toc := cmp.Or(nav, paths[pkg.Spine.TOC]); toc != "" {
+	for _, toc := range []string{nav, paths[pkg.Spine.TOC]} {
+		if toc == "" {
+			continue
+		}
 		var doc navigation
-		if err := readXML(book, toc, &doc); err == nil {
-			for _, link := range doc.Links {
-				file := archivePath(toc, link.Href)
-				if labels[file] == "" {
-					labels[file] = strings.TrimSpace(link.Title)
-				}
+		if err := readXML(book, toc, &doc); err != nil {
+			continue
+		}
+		for _, link := range doc.Links {
+			file, fragment := archiveReference(toc, link.Href)
+			title := strings.TrimSpace(link.Title)
+			if file == "" || title == "" {
+				continue
 			}
+			href := file
+			if fragment != "" {
+				href += "#" + fragment
+			}
+			epub.toc = append(epub.toc, model.Part{ID: href, Title: title})
+			if labels[file] == "" {
+				labels[file] = title
+			}
+		}
+		if len(epub.toc) > 0 {
+			break
 		}
 	}
 	for _, ref := range pkg.Spine.Items {
 		if file := paths[ref.ID]; file != "" {
-			epub.Spine = append(epub.Spine, Chapter{Path: file, Title: labels[file], id: ref.ID})
+			epub.Spine = append(epub.Spine, Chapter{Path: file, Title: labels[file]})
 		}
 	}
 	return epub, nil
@@ -191,9 +212,7 @@ func (s *scan) epub(item *model.Item) error {
 	if cover, err := book.CoverImage(); err == nil {
 		item.Cover = cover.Name
 	}
-	for _, chapter := range book.Spine {
-		item.Parts = append(item.Parts, model.Part{ID: chapter.Path, Title: cmp.Or(chapter.Title, chapter.id)})
-	}
+	item.Parts = book.toc
 	return nil
 }
 
@@ -203,6 +222,7 @@ type link struct{ Href, Title string }
 // Both EPUB 3 anchors and EPUB 2 NCX navPoints may nest under arbitrary lists.
 func (n *navigation) UnmarshalXML(d *xml.Decoder, start xml.StartElement) error {
 	var label string
+	inTOC := start.Name.Local == "nav"
 	for {
 		token, err := d.Token()
 		if err != nil {
@@ -210,10 +230,28 @@ func (n *navigation) UnmarshalXML(d *xml.Decoder, start xml.StartElement) error 
 		}
 		switch t := token.(type) {
 		case xml.EndElement:
+			if t.Name.Local == "nav" || t.Name.Local == "navMap" {
+				inTOC = false
+			}
 			if t.Name == start.Name {
 				return nil
 			}
 		case xml.StartElement:
+			switch t.Name.Local {
+			case "nav":
+				for _, attr := range t.Attr {
+					if attr.Name.Local == "type" && slices.Contains(strings.Fields(attr.Value), "toc") {
+						inTOC = true
+					}
+				}
+			case "navMap":
+				inTOC = true
+			case "navPoint":
+				label = ""
+			}
+			if !inTOC {
+				continue
+			}
 			switch t.Name.Local {
 			case "text":
 				if err := d.DecodeElement(&label, &t); err != nil {
