@@ -8,8 +8,10 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/yuanying/bookshelf/internal/catalog"
@@ -27,6 +29,7 @@ func main() {
 	reviewFile := flag.String("reviews", cmp.Or(os.Getenv("BOOKSHELF_REVIEWS"), "bookshelf-reviews.db"), "persistent SQLite reviews file outside the books root")
 	writers := flag.String("gated-writers", os.Getenv("BOOKSHELF_GATED_WRITERS"), "comma-separated gated subject=writer mappings")
 	mcpSubject := flag.String("mcp-subject", os.Getenv("BOOKSHELF_MCP_SUBJECT"), "allowed relay ServiceAccount username (MCP disabled if empty)")
+	publicURL := flag.String("public-url", os.Getenv("BOOKSHELF_PUBLIC_URL"), "public HTTPS origin for MCP download links")
 	showVersion := flag.Bool("version", false, "print the version and exit")
 	flag.Parse()
 	if flag.NArg() != 0 {
@@ -38,6 +41,10 @@ func main() {
 		return
 	}
 
+	prefix, err := filesPrefix(*publicURL)
+	if err != nil {
+		log.Fatal(err)
+	}
 	protect, err := gatedProtection(*writers, *mcpSubject, nil)
 	if err != nil {
 		log.Fatal(err)
@@ -59,7 +66,7 @@ func main() {
 
 	server := &http.Server{
 		Addr:              *listen,
-		Handler:           newHandler(idx, store, protect),
+		Handler:           newHandler(idx, store, protect, prefix),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 	log.Printf("bookshelf %s listening on %s", version, *listen)
@@ -103,7 +110,18 @@ func openStores(books, index, file string) (*catalog.Index, *reviews.Store, erro
 	return idx, store, nil
 }
 
-func newHandler(idx *catalog.Index, store *reviews.Store, protect protection) http.Handler {
+func filesPrefix(raw string) (string, error) {
+	if raw == "" {
+		return "", nil
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.Path != "" && u.Path != "/" || strings.ContainsAny(raw, "?#") {
+		return "", errors.New("public-url must be an HTTPS origin")
+	}
+	return "https://" + u.Host + "/files", nil
+}
+
+func newHandler(idx *catalog.Index, store *reviews.Store, protect protection, prefix string) http.Handler {
 	mux := http.NewServeMux()
 	if protect.web == nil {
 		mux.HandleFunc("/api/", unauthorized)
@@ -111,13 +129,19 @@ func newHandler(idx *catalog.Index, store *reviews.Store, protect protection) ht
 		api := http.NewServeMux()
 		registerCatalog(api, idx)
 		registerText(api, idx)
-		registerDownloads(api, idx)
 		registerReading(api, idx)
 		registerReviews(api, store)
 		mux.Handle("/api/", protect.web(api))
 	}
+	if protect.files == nil {
+		mux.HandleFunc("/files/", unauthorized)
+	} else {
+		files := http.NewServeMux()
+		registerDownloads(files, idx)
+		mux.Handle("/files/", protect.files(files))
+	}
 	if protect.mcp != nil {
-		mux.Handle("/mcp", protect.mcp(study.NewHandler(idx, store)))
+		mux.Handle("/mcp", protect.mcp(study.NewHandler(idx, store, prefix)))
 	}
 	public := http.NewServeMux()
 	public.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {

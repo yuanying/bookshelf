@@ -14,5 +14,5 @@ export function bundleHref(search: URLSearchParams, selection: Selection) {
     query.set("rank_from", String(from));
     query.set("rank_to", String(to));
   }
-  return "/api/bundle.epub?" + query;
+  return "/files/bundle.epub?" + query;
 }

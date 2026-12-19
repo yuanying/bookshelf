@@ -32,7 +32,8 @@ func downloadShelf(t *testing.T, files map[string]string) (*catalog.Index, http.
 	if _, err := idx.Scan(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	return idx, newHandler(idx, nil, protection{web: func(next http.Handler) http.Handler { return next }})
+	allow := func(next http.Handler) http.Handler { return next }
+	return idx, newHandler(idx, nil, protection{web: allow, files: allow}, "")
 }
 
 func TestDownloadOriginal(t *testing.T) {
@@ -46,7 +47,14 @@ func TestDownloadOriginal(t *testing.T) {
 	if err != nil || len(page.Items) != 1 {
 		t.Fatal(page, err)
 	}
-	url := "/api/items/" + string(page.Items[0].ID) + "/download?format="
+	url := "/files/items/" + string(page.Items[0].ID) + "."
+	t.Run("old API no longer serves the original", func(t *testing.T) {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest("GET", "/api/items/"+string(page.Items[0].ID)+"/download?format=mobi", nil))
+		if w.Code != 404 {
+			t.Fatalf("old download = %d", w.Code)
+		}
+	})
 	t.Run("resume with original filename", func(t *testing.T) {
 		w := httptest.NewRecorder()
 		r := httptest.NewRequest("GET", url+"mobi", nil)

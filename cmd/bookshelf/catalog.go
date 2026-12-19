@@ -10,23 +10,25 @@ import (
 	"strconv"
 
 	"github.com/yuanying/bookshelf/internal/catalog"
+	"github.com/yuanying/bookshelf/internal/download"
 	"github.com/yuanying/bookshelf/internal/model"
 	"github.com/yuanying/bookshelf/internal/reviews"
 	"github.com/yuanying/bookshelf/internal/text"
 )
 
 func registerCatalog(mux *http.ServeMux, idx *catalog.Index) {
+	books := download.Catalog{Index: idx, Prefix: "/files"}
 	mux.HandleFunc("GET /api/search", func(w http.ResponseWriter, r *http.Request) {
 		p, err := searchParams(r.URL.RawQuery)
 		if err != nil {
 			respond(w, nil, err)
 			return
 		}
-		page, err := idx.Search(r.Context(), p)
+		page, err := books.Search(r.Context(), p)
 		respond(w, page, err)
 	})
 	mux.HandleFunc("GET /api/items/{id}", func(w http.ResponseWriter, r *http.Request) {
-		item, err := idx.GetItem(r.Context(), model.ItemID(r.PathValue("id")))
+		item, err := books.GetItem(r.Context(), model.ItemID(r.PathValue("id")))
 		respond(w, item, err)
 	})
 	mux.HandleFunc("POST /api/scan", func(w http.ResponseWriter, r *http.Request) {

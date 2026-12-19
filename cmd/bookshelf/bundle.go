@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/yuanying/bookshelf/internal/catalog"
+	"github.com/yuanying/bookshelf/internal/download"
 	"github.com/yuanying/bookshelf/internal/epub"
 	"github.com/yuanying/bookshelf/internal/model"
 )
@@ -16,19 +17,24 @@ import (
 func serveBundle(w http.ResponseWriter, r *http.Request, idx *catalog.Index) {
 	p, err := searchParams(r.URL.RawQuery)
 	q := r.URL.Query()
-	if err != nil || p.Collection != model.CollectionYukkuri || q.Has("cursor") {
+	if err != nil || q.Has("cursor") {
 		respond(w, nil, catalog.ErrInvalidSearch)
 		return
 	}
-	first := 1
+	b := download.Bundle{SearchParams: p}
 	if q.Has("rank_from") || q.Has("rank_to") {
 		start, err1 := strconv.Atoi(q.Get("rank_from"))
 		end, err2 := strconv.Atoi(q.Get("rank_to"))
-		if err1 != nil || err2 != nil || start < 1 || end < start || p.Limit != 0 {
+		if err1 != nil || err2 != nil {
 			respond(w, nil, catalog.ErrInvalidSearch)
 			return
 		}
-		first, p.Limit = start, end-start+1
+		b.RankFrom, b.RankTo = &start, &end
+	}
+	p, first, err := b.Selection()
+	if err != nil {
+		respond(w, nil, err)
+		return
 	}
 	stories, err := idx.StoriesFrom(r.Context(), p, first)
 	if err != nil {

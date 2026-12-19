@@ -9,16 +9,35 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/yuanying/bookshelf/internal/catalog"
+	"github.com/yuanying/bookshelf/internal/download"
 	"github.com/yuanying/bookshelf/internal/model"
 	"github.com/yuanying/bookshelf/internal/reviews"
 	"github.com/yuanying/bookshelf/internal/text"
 )
 
-func NewHandler(idx *catalog.Index, store *reviews.Store) http.Handler {
+func NewHandler(idx *catalog.Index, store *reviews.Store, prefix string) http.Handler {
 	s := mcp.NewServer(&mcp.Implementation{Name: "bookshelf", Version: "1"}, nil)
-	addTool(s, "search", "題・著者・あらすじ・タグを query で検索する。collection は kindle、narou、yukkuri。author は完全一致、date_from と date_to は日本時間の YYYY-MM-DD、min_rating は good 数の下限。sort は relevance、date、rating。limit は既定 20 件、最大 100 件。続きは同じ条件の cursor に next_cursor を渡す。files の path は /books からの相対パス。", idx.Search)
-	addTool(s, "get_item", "search の id から本の詳細、あらすじ、目次、原本の情報を取得する。", func(ctx context.Context, in itemInput) (model.Item, error) {
-		return idx.GetItem(ctx, in.ID)
+	books := download.Catalog{Index: idx, Prefix: prefix}
+	const curl = ` URL は引用符で囲み、curl -fsS -H "Authorization: Bearer $BOOKSHELF_TOKEN" -o <保存先> <url> で取得する。`
+	addTool(s, "search", "題・著者・あらすじ・タグを query で検索する。collection は kindle、narou、yukkuri。author は完全一致、date_from と date_to は日本時間の YYYY-MM-DD、min_rating は good 数の下限。sort は relevance、date、rating。limit は既定 20 件、最大 100 件。続きは同じ条件の cursor に next_cursor を渡す。files の url は原本または yukkuri 一話の EPUB。"+curl, books.Search)
+	addTool(s, "get_item", "search の id から本の詳細、あらすじ、目次、files の url を取得する。"+curl, func(ctx context.Context, in itemInput) (download.Item, error) {
+		return books.GetItem(ctx, in.ID)
+	})
+	addTool(s, "bundle_url", "collection=yukkuri の検索結果を一冊の EPUB にまとめる URL を返す。search と同じ条件で cursor は不可。最大 500 話。先頭から limit 件、または rank_from と rank_to で開始・終了順位を指定する。生成は取得時。"+curl, func(_ context.Context, in bundleInput) (bundleLink, error) {
+		if prefix == "" {
+			return bundleLink{}, errPublicURL
+		}
+		if in.Cursor != nil || in.Limit != nil && *in.Limit < 1 {
+			return bundleLink{}, catalog.ErrInvalidSearch
+		}
+		if in.Limit != nil {
+			in.SearchParams.Limit = *in.Limit
+		}
+		query, err := in.Query()
+		if err != nil {
+			return bundleLink{}, err
+		}
+		return bundleLink{URL: prefix + "/bundle.epub?" + query}, nil
 	})
 	addTool(s, "get_text", "本の id を指定して EPUB・narou・yukkuri の本文を平文で読む。複数の yukkuri SS をまとめるときだけ id の代わりに search と同じ検索条件を指定する（最大 500 件）。同じ条件の cursor に next_cursor を渡し、next_cursor が無くなるまで呼ぶ。各ページの text を順につなぎ、UTF-8 ファイルに保存して grep する。", func(ctx context.Context, in textInput) (text.Page, error) {
 		hasFilters := in.SearchParams != (catalog.SearchParams{Cursor: in.Cursor})
@@ -53,6 +72,16 @@ func NewHandler(idx *catalog.Index, store *reviews.Store) http.Handler {
 	return http.MaxBytesHandler(h, 1<<20)
 }
 
+type bundleInput struct {
+	download.Bundle
+	Limit  *int    `json:"limit,omitempty"`
+	Cursor *string `json:"cursor,omitempty"`
+}
+
+type bundleLink struct {
+	URL string `json:"url"`
+}
+
 type itemInput struct {
 	ID model.ItemID `json:"id"`
 }
@@ -77,6 +106,7 @@ type deleteInput struct {
 
 var residentID = regexp.MustCompile(`^[a-z0-9_-][a-z0-9._-]{0,63}$`)
 var errReviewFilter = errors.New("item_id と writer_id のどちらか一つを指定してください")
+var errPublicURL = errors.New("本棚の公開 URL が未設定です")
 var errTextSelector = errors.New("本の id か yukkuri の検索条件のどちらか一つを指定してください")
 
 func addTool[In, Out any](s *mcp.Server, name, description string, run func(context.Context, In) (Out, error)) {
@@ -94,7 +124,7 @@ func addTool[In, Out any](s *mcp.Server, name, description string, run func(cont
 
 func toolError(err error) error {
 	switch err {
-	case nil, catalog.ErrInvalidSearch, catalog.ErrTooManyStories, text.ErrInvalidCursor, text.ErrUnsupported, reviews.ErrInvalidBody, errReviewFilter, errTextSelector:
+	case nil, catalog.ErrInvalidSearch, catalog.ErrTooManyStories, text.ErrInvalidCursor, text.ErrUnsupported, reviews.ErrInvalidBody, errReviewFilter, errTextSelector, errPublicURL:
 		return err
 	}
 	if errors.Is(err, fs.ErrNotExist) {

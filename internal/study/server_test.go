@@ -31,9 +31,11 @@ func TestStudyTools(t *testing.T) {
 	const id = "narou:S:42"
 	body := strings.Repeat("波", 350000)
 	for name, content := range map[string]string{
-		"narou/.narou/database.yaml": "1: {sitename: S, file_title: 42 Book, title: 海, author: 空}",
-		dir + "toc.yaml":             `subtitles: [{index: 1, subtitle: 朝}]`,
-		dir + "本文/1 朝.yaml":          `element: {body: ` + body + `}`,
+		"narou/小説データ/S/43 Two/toc.yaml":   "subtitles: []",
+		"narou/小説データ/S/43 Two/[雲] 二.mobi": "mobi",
+		"narou/.narou/database.yaml":      "1: {sitename: S, file_title: 42 Book, title: 海, author: 空}\n2: {sitename: S, file_title: 43 Two, title: 二, author: 雲}",
+		dir + "toc.yaml":                  `subtitles: [{index: 1, subtitle: 朝}]`,
+		dir + "本文/1 朝.yaml":               `element: {body: ` + body + `}`,
 	} {
 		path := filepath.Join(root, name)
 		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
@@ -57,7 +59,7 @@ func TestStudyTools(t *testing.T) {
 	}
 	defer func() { _ = store.Close() }()
 
-	srv := httptest.NewServer(NewHandler(idx, store))
+	srv := httptest.NewServer(NewHandler(idx, store, "https://books.example/files"))
 	defer srv.Close()
 	connect := func(headers relayHeaders) *mcp.ClientSession {
 		t.Helper()
@@ -106,6 +108,43 @@ func TestStudyTools(t *testing.T) {
 		item := call(t, mana, "get_item", map[string]any{"id": items[0].(map[string]any)["id"]})
 		if item["title"] != "海" {
 			t.Fatal(item)
+		}
+	})
+	t.Run("search and detail expose the original URL without its storage path", func(t *testing.T) {
+		page := call(t, mana, "search", map[string]any{"author": "雲"})
+		hit := page["items"].([]any)[0].(map[string]any)
+		detail := call(t, mana, "get_item", map[string]any{"id": hit["id"]})
+		for _, book := range []map[string]any{hit, detail} {
+			files, ok := book["files"].([]any)
+			if !ok || len(files) != 1 {
+				t.Fatal(book)
+			}
+			file := files[0].(map[string]any)
+			if len(file) != 2 || file["url"] != "https://books.example/files/items/narou:S:43.mobi" || file["format"] != "mobi" {
+				t.Fatal(file)
+			}
+		}
+	})
+	t.Run("bundle links reject invalid selections before download", func(t *testing.T) {
+		for _, args := range []map[string]any{
+			{"collection": "kindle"},
+			{"collection": "yukkuri", "date_from": "2026-02-30"},
+			{"collection": "yukkuri", "rank_from": 3, "rank_to": 2},
+			{"collection": "yukkuri", "limit": 501},
+			{"collection": "yukkuri", "limit": 0},
+			{"collection": "yukkuri", "cursor": ""},
+			{"collection": "yukkuri", "rank_from": 1, "rank_to": 3, "limit": 1},
+		} {
+			result, err := mana.CallTool(ctx, &mcp.CallToolParams{Name: "bundle_url", Arguments: args})
+			if err != nil || !result.IsError {
+				t.Fatalf("%v: %v, %v", args, result, err)
+			}
+		}
+	})
+	t.Run("bundle URL encodes filters without requiring matching stories", func(t *testing.T) {
+		out := call(t, mana, "bundle_url", map[string]any{"collection": "yukkuri", "author": "A & B", "rank_from": 3, "rank_to": 5})
+		if out["url"] != "https://books.example/files/bundle.epub?author=A+%26+B&collection=yukkuri&rank_from=3&rank_to=5" {
+			t.Fatal(out)
 		}
 	})
 	t.Run("get_text pages rejoin the selected book", func(t *testing.T) {

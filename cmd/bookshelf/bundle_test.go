@@ -96,7 +96,7 @@ func TestBundle(t *testing.T) {
 	})
 	t.Run("no matching SS returns a JSON error instead of an empty book", func(t *testing.T) {
 		w := httptest.NewRecorder()
-		h.ServeHTTP(w, httptest.NewRequest("GET", "/api/bundle.epub?"+query+"&min_rating=10", nil))
+		h.ServeHTTP(w, httptest.NewRequest("GET", "/files/bundle.epub?"+query+"&min_rating=10", nil))
 		if w.Code != 404 || !json.Valid(w.Body.Bytes()) {
 			t.Fatalf("no matches = %d %s", w.Code, w.Body)
 		}
@@ -106,7 +106,7 @@ func TestBundle(t *testing.T) {
 func getBundle(t *testing.T, h http.Handler, query string) *catalog.EPUB {
 	t.Helper()
 	w := httptest.NewRecorder()
-	h.ServeHTTP(w, httptest.NewRequest("GET", "/api/bundle.epub?"+query, nil))
+	h.ServeHTTP(w, httptest.NewRequest("GET", "/files/bundle.epub?"+query, nil))
 	if w.Code != 200 || w.Header().Get("Content-Type") != "application/epub+zip" {
 		t.Fatalf("download = %d %s", w.Code, w.Body)
 	}
@@ -132,7 +132,7 @@ func TestBundleRejectsInvalidSelections(t *testing.T) {
 		"collection=yukkuri&limit=501", "collection=yukkuri&rank_from=500&rank_to=1000",
 	} {
 		w := httptest.NewRecorder()
-		h.ServeHTTP(w, httptest.NewRequest("GET", "/api/bundle.epub?"+query, nil))
+		h.ServeHTTP(w, httptest.NewRequest("GET", "/files/bundle.epub?"+query, nil))
 		if w.Code != 400 || !json.Valid(w.Body.Bytes()) {
 			t.Errorf("%q = %d %s", query, w.Code, w.Body)
 		}

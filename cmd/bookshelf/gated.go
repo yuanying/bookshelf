@@ -23,7 +23,7 @@ const (
 )
 
 type protection struct {
-	web, mcp func(http.Handler) http.Handler
+	web, files, mcp func(http.Handler) http.Handler
 }
 
 func gatedProtection(mapping, relay string, transport http.RoundTripper) (protection, error) {
@@ -36,6 +36,15 @@ func gatedProtection(mapping, relay string, transport http.RoundTripper) (protec
 		Timeout:       5 * time.Second,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}}
+	protect.files = func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if keys.subject(r) == "" {
+				unauthorized(w, r)
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
 	if mapping != "" {
 		writers := make(map[string]model.WriterID)
 		for pair := range strings.SplitSeq(mapping, ",") {

@@ -3,7 +3,7 @@ import { bundleHref } from "./bundle";
 
 test("上位指定は検索結果の途中からでも先頭から数える", () => {
   const search = new URLSearchParams("collection=yukkuri&sort=rating&cursor=20");
-  expect(bundleHref(search, { top: 10 })).toBe("/api/bundle.epub?collection=yukkuri&sort=rating&limit=10");
+  expect(bundleHref(search, { top: 10 })).toBe("/files/bundle.epub?collection=yukkuri&sort=rating&limit=10");
 });
 
 test("途中の順位からでも両端を含めて500件までまとめられる", () => {

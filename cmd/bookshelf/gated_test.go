@@ -9,7 +9,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -111,20 +110,18 @@ func TestGatedRejectsRelayInWebWriters(t *testing.T) {
 	}
 }
 
-func TestGatedSeparatesRelayAndWebWriter(t *testing.T) {
+func TestGatedSeparatesRelayResidentAndWebWriter(t *testing.T) {
 	const relay = "system:serviceaccount:natsumi:mcp-relay"
 	key, transport := testGated(t)
 	protect, err := gatedProtection("github:yuanying=yuanying", relay, transport)
 	if err != nil {
 		t.Fatal(err)
 	}
-	dir := t.TempDir()
-	idx, store, err := openStores(t.TempDir(), filepath.Join(dir, "index.db"), filepath.Join(dir, "reviews.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = idx.Close(); _ = store.Close() }()
-	h := newHandler(idx, store, protect)
+	idx, _ := downloadShelf(t, map[string]string{
+		"yukkuri/db/raw/1.html":        "<table><tr><td><img src=\"icoBadge\"></td><td>anko7</td><td><a>海</a></td><td></td><td></td><td></td><td><a>A</a></td><td>7</td><td></td><td></td><td></td><td></td><td></td><td>24/03/01 12:34:56</td></tr></table>",
+		"yukkuri/db/ss/00/7/index.txt": "YQ==",
+	})
+	h := newHandler(idx, nil, protect, "https://books.fraction.jp/files")
 	assertion := func(subject string) string {
 		now := time.Now().Unix()
 		return sign(key, assertionHeader, fmt.Sprintf(`{"iss":"https://auth.fraction.jp","sub":%q,"aud":"books.fraction.jp","iat":%d,"exp":%d}`, subject, now, now+60))
@@ -136,7 +133,7 @@ func TestGatedSeparatesRelayAndWebWriter(t *testing.T) {
 		r.Header.Set("Content-Type", "application/json")
 		r.Header.Set("Accept", "application/json, text/event-stream")
 		r.Header.Set("Gated-Assertion", token)
-		if body == search {
+		if body != initialize {
 			r.Header.Set("Kutara-Resident", "mana")
 			r.Header.Set("Kutara-Room", "study")
 		}
@@ -144,6 +141,41 @@ func TestGatedSeparatesRelayAndWebWriter(t *testing.T) {
 		h.ServeHTTP(w, r)
 		return w
 	}
+	const resident = "system:serviceaccount:natsumi:mana"
+	t.Run("resident can only download with a valid assertion", func(t *testing.T) {
+		const file = "/files/items/yukkuri:7.epub"
+		for _, tc := range []struct {
+			path, token string
+			status      int
+		}{
+			{file, assertion(resident), 200}, {file, assertion("github:yuanying"), 200},
+			{file, "invalid", 401}, {"/api/search", assertion(resident), 401},
+		} {
+			r := httptest.NewRequest("GET", tc.path, nil)
+			r.Header.Set("Gated-Assertion", tc.token)
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, r)
+			if w.Code != tc.status {
+				t.Errorf("%s = %d, want %d", tc.path, w.Code, tc.status)
+			}
+		}
+	})
+	t.Run("resident downloads the bundle selected through the relay", func(t *testing.T) {
+		w := post(assertion(relay), `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"bundle_url","arguments":{"collection":"yukkuri","query":"海","rank_from":1,"rank_to":1}}}`)
+		var reply struct {
+			Result struct{ StructuredContent struct{ URL string } }
+		}
+		if json.Unmarshal(w.Body.Bytes(), &reply) != nil || !strings.HasPrefix(reply.Result.StructuredContent.URL, "https://books.fraction.jp/files/bundle.epub?") {
+			t.Fatal(w.Body)
+		}
+		r := httptest.NewRequest("GET", reply.Result.StructuredContent.URL, nil)
+		r.Header.Set("Gated-Assertion", assertion(resident))
+		w = httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != 200 || !strings.HasPrefix(w.Body.String(), "PK") || w.Header().Get("Content-Type") != "application/epub+zip" {
+			t.Fatalf("bundle = %d %s", w.Code, w.Body)
+		}
+	})
 	t.Run("relay initializes without resident headers", func(t *testing.T) {
 		w := post(assertion(relay), initialize)
 		var reply struct {
@@ -156,14 +188,22 @@ func TestGatedSeparatesRelayAndWebWriter(t *testing.T) {
 	t.Run("relay can search for a study resident", func(t *testing.T) {
 		w := post(assertion(relay), search)
 		var reply struct {
-			Result struct{ StructuredContent struct{ Items []any } }
+			Result struct {
+				StructuredContent struct {
+					Items []struct{ Files []map[string]string }
+				}
+			}
 		}
-		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &reply) != nil || reply.Result.StructuredContent.Items == nil {
+		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &reply) != nil || len(reply.Result.StructuredContent.Items) != 1 {
 			t.Fatalf("tools/call: %d %s", w.Code, w.Body)
+		}
+		files := reply.Result.StructuredContent.Items[0].Files
+		if len(files) != 1 || len(files[0]) != 2 || files[0]["format"] != "epub" || files[0]["url"] != "https://books.fraction.jp/files/items/yukkuri:7.epub" {
+			t.Fatal(files)
 		}
 	})
 	t.Run("resident headers cannot authorize a web writer or another service account", func(t *testing.T) {
-		for _, subject := range []string{"github:yuanying", relay + "-other"} {
+		for _, subject := range []string{"github:yuanying", resident} {
 			if w := post(assertion(subject), search); w.Code != http.StatusUnauthorized {
 				t.Errorf("%s tools/call: %d %s", subject, w.Code, w.Body)
 			}
