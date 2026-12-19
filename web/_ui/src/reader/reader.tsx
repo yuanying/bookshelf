@@ -4,13 +4,14 @@ import * as CFI from "foliate-js/epubcfi.js";
 import { item, itemURL, message, readableURL, useRequest, type Item } from "../api";
 import { useBooks } from "../books";
 import {
-  addBookmark, drafts, moved, opened, removeBookmark, setStatus, toBrief, useLibrary, useReaderPrefs,
+  addBookmark, moved, opened, removeBookmark, setStatus, toBrief, useLibrary, useReaderPrefs,
   type Bookmark,
 } from "../library";
+import type { Quote } from "../reviews";
 import { neighbors, storyHref, type Neighbors } from "../queue";
 import { goBack, href, navigate } from "../router";
 import { plainTitle, volumeLabel } from "../series";
-import { applyPrefs, flattenTOC, openView, themes, type Gesture, type Place } from "./engine";
+import { applyPrefs, flattenTOC, openView, restoreLocation, themes, type Gesture, type Place } from "./engine";
 import { Icon } from "./icons";
 import { MarksPanel, ReviewPanel, SearchPanel, SettingsPanel, TOCPanel } from "./panels";
 import "./reader.css";
@@ -91,6 +92,7 @@ function Book({ book, url, at }: { book: Item; url: string; at: string | null })
   const [wide] = useState(() => matchMedia("(min-width: 1100px)").matches);
   const [panel, setPanel] = useState<Panel | null>(story && wide ? "review" : null);
   const [chrome, setChrome] = useState(true);
+  const [pending, setPending] = useState<Quote>();
   const [selected, setSelected] = useState("");
   const [ended, setEnded] = useState(false);
   const [around, setAround] = useState<Neighbors | null>(null);
@@ -162,8 +164,7 @@ function Book({ book, url, at }: { book: Item; url: string; at: string | null })
 
   function quote() {
     const lines = selected.split(/\n+/).map(line => "> " + line.trim()).join("\n");
-    const draft = drafts.get(id) ?? "";
-    drafts.set(id, (draft ? draft.trimEnd() + "\n\n" : "") + lines + "\n\n");
+    setPending({ text: lines, consumed: () => setPending(undefined) });
     view?.deselect();
     setSelected("");
     setPanel("review");
@@ -224,7 +225,9 @@ function Book({ book, url, at }: { book: Item; url: string; at: string | null })
       event.preventDefault();
     };
     addEventListener("keydown", key);
-    const start = last.current?.cfi ?? at ?? reading?.last?.cfi ?? (story ? 1 : null);
+    const target = at ? reading?.bookmarks.find(mark => mark.cfi === at)
+      ?? { cfi: at, fraction: reading?.last?.fraction ?? 0 } : reading?.last;
+    const start = last.current ?? target ?? (story ? 1 : null);
     openView(host, file, prefs, start, {
       place(next) {
         if (!current) return;
@@ -328,9 +331,9 @@ function Book({ book, url, at }: { book: Item; url: string; at: string | null })
             {panel === "toc" && <TOCPanel items={flattenTOC(view?.book.toc)} current={place?.label ?? ""}
               go={target => { void view?.goTo(target); if (!wide) setPanel(null); }} />}
             {panel === "marks" && <MarksPanel bookID={id} marks={reading?.bookmarks ?? []} here={marksHere}
-              toggle={toggleBookmark} go={cfi => { void view?.goTo(cfi); if (!wide) setPanel(null); }} />}
+              toggle={toggleBookmark} go={mark => { if (view) void restoreLocation(view, mark); if (!wide) setPanel(null); }} />}
             {panel === "search" && view && <SearchPanel view={view} close={() => { if (!wide) setPanel(null); }} />}
-            {panel === "review" && <ReviewPanel id={id} story={story} />}
+            {panel === "review" && <ReviewPanel id={id} story={story} quote={pending} />}
             {panel === "settings" && <SettingsPanel prefs={prefs} />}
           </div>
         </aside>}

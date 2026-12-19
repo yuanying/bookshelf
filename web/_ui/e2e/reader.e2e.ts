@@ -22,6 +22,48 @@ async function turn(page: Page, pages: number) {
   }
 }
 
+test("引用は保存済みの自分の感想の末尾に足す", async ({ page }) => {
+  await page.request.put("/api/items/kindle:asin:B0FIXTURE1/review", { data: { body: "以前の感想。" } });
+  await page.goto(voyage);
+  const frame = await bookFrame(page);
+  await frame.evaluate(() => document.getSelection()!.selectAllChildren(document.querySelector("h1")!));
+  await page.getByRole("button", { name: "引用して感想へ" }).click();
+  await expect(page.getByLabel("自分の感想")).toHaveValue(/^以前の感想。\n\n> 灯台守/);
+});
+
+test("版違いで章が見つからないときは進み具合から再開する", async ({ page }) => {
+  await page.goto(voyage);
+  await bookFrame(page);
+  await turn(page, 5);
+  const left = await position(page);
+  await page.goto(voyage + "&at=epubcfi(/6/9998!/4/2:0)");
+  await bookFrame(page);
+  expect(Math.abs(await position(page) - left)).toBeLessThan(25);
+});
+
+test("目次を章名で絞り込んで後半の話を開く", async ({ page }) => {
+  await page.goto("/?read=narou:カクヨム:123");
+  await bookFrame(page);
+  await page.getByRole("button", { name: "目次" }).click();
+  await page.getByRole("searchbox", { name: "章を探す" }).fill("返事");
+  await expect(page.getByRole("button", { name: /白い門/ })).toHaveCount(0);
+  await page.getByRole("button", { name: /第11話.*返事/ }).click();
+  await expect.poll(() => position(page)).toBeGreaterThan(700);
+});
+
+test("別タブの変更通知が届かなくても他の本の読書記録を消さない", async ({ page, context }) => {
+  await page.addInitScript(() => addEventListener("storage", e => e.stopImmediatePropagation()));
+  await page.goto(voyage);
+  await bookFrame(page);
+  const other = await context.newPage();
+  await other.goto("/?read=narou:カクヨム:123");
+  await bookFrame(other);
+  await other.close();
+  await turn(page, 1);
+  await page.goto("/");
+  await expect(page.getByRole("region", { name: "続きから読む" }).getByRole("link", { name: /月の庭/ })).toBeVisible();
+});
+
 test("EPUB は縦書きで開き、右綴じの本として ← で先へ進む", async ({ page }) => {
   await page.goto(voyage);
   const frame = await bookFrame(page);

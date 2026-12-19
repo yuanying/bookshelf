@@ -2,9 +2,6 @@ import { useEffect, useState } from "preact/hooks";
 import * as v from "valibot";
 import { collections, type Hit } from "./api";
 
-// What the reader remembers about the owner's reading. The prototype keeps it in
-// this browser. The shapes are the ones a server API would store per writer.
-
 const locator = v.object({ cfi: v.string(), fraction: v.number(), label: v.string() });
 export type Locator = v.InferOutput<typeof locator>;
 const bookmark = v.object({
@@ -30,8 +27,7 @@ const reading = v.object({
 export type Reading = v.InferOutput<typeof reading>;
 const shelf = v.object({ id: v.string(), name: v.string(), note: v.string(), books: v.array(brief), created: v.string() });
 export type Shelf = v.InferOutput<typeof shelf>;
-const library = v.object({ readings: v.record(v.string(), reading), shelves: v.array(shelf) });
-export type Library = v.InferOutput<typeof library>;
+export type Library = { readings: Record<string, Reading>; shelves: Shelf[] };
 
 export function toBrief(book: Hit): Brief {
   return { id: book.id, collection: book.collection, title: book.title, authors: book.authors ?? [], cover: Boolean(book.cover) };
@@ -77,43 +73,83 @@ function stored<T>(key: string, schema: v.GenericSchema<unknown, T>, fallback: T
   };
 }
 
-const store = stored("bookshelf.library.v1", library, { readings: {}, shelves: [] });
-export const useLibrary = store.use;
+const shelves = stored<Shelf[]>("bookshelf.shelves.v1", v.array(shelf), []);
+const prefix = "bookshelf.reading.";
+const readings: Record<string, Reading> = Object.create(null);
 
-function change(edit: (draft: Library) => void) {
-  const draft = structuredClone(store.get());
-  edit(draft);
-  store.set(draft);
+function restore(key: string, value: string | null) {
+  const id = key.slice(prefix.length);
+  try {
+    const record = value && v.parse(reading, JSON.parse(value));
+    if (record && record.book.id === id) readings[id] = record;
+    else delete readings[id];
+  } catch {
+    delete readings[id];
+  }
 }
 
-function entry(draft: Library, book: Brief) {
-  return draft.readings[book.id] ??= { book, bookmarks: [] };
+try {
+  for (const key of Object.keys(localStorage)) {
+    if (key.startsWith(prefix)) restore(key, localStorage.getItem(key));
+  }
+} catch {
+  // Storage can be disabled even for same-origin pages.
+}
+addEventListener("storage", event => {
+  if (!event.key?.startsWith(prefix)) return;
+  restore(event.key, event.newValue);
+  dispatchEvent(new Event("bookshelf:reading"));
+});
+
+export function useLibrary(): Library {
+  const [, refresh] = useState(0);
+  useEffect(() => {
+    const update = () => refresh(n => n + 1);
+    addEventListener("bookshelf:reading", update);
+    return () => removeEventListener("bookshelf:reading", update);
+  }, []);
+  return { readings, shelves: shelves.use() };
+}
+
+function changeReading(book: Brief | string, edit: (record: Reading) => void) {
+  const brief = typeof book === "string" ? readings[book]?.book : book;
+  if (!brief) return;
+  const id = brief.id;
+  const record: Reading = readings[id] ? structuredClone(readings[id]) : { book: brief, bookmarks: [] };
+  record.book = brief;
+  edit(record);
+  readings[id] = record;
+  try {
+    localStorage.setItem(prefix + id, JSON.stringify(record));
+  } catch {
+    // Keep reading in memory when storage is full.
+  }
+  dispatchEvent(new Event("bookshelf:reading"));
+}
+
+function changeShelves(edit: (draft: Shelf[]) => void) {
+  const draft = structuredClone(shelves.get());
+  edit(draft);
+  shelves.set(draft);
 }
 
 const now = () => new Date().toISOString();
 const newID = () => crypto.randomUUID?.() ?? String(Date.now()) + Math.random().toString(36).slice(2);
 
-export function readingOf(id: string): Reading | undefined {
-  return store.get().readings[id];
-}
-
 /** Opening a book puts it on the "reading" pile unless the owner already finished it. */
 export function opened(book: Brief) {
-  change(draft => {
-    const record = entry(draft, book);
-    record.book = book;
+  changeReading(book, record => {
     record.opened = now();
     if (record.status !== "finished") record.status = "reading";
   });
 }
 
 export function moved(book: Brief, last: Locator) {
-  change(draft => { entry(draft, book).last = last; });
+  changeReading(book, record => { record.last = last; });
 }
 
 export function setStatus(book: Brief, status: Status | undefined) {
-  change(draft => {
-    const record = entry(draft, book);
+  changeReading(book, record => {
     record.status = status;
     record.finished = status === "finished" ? now() : undefined;
   });
@@ -121,44 +157,43 @@ export function setStatus(book: Brief, status: Status | undefined) {
 
 export function addBookmark(book: Brief, at: Locator, excerpt: string) {
   const mark: Bookmark = { ...at, id: newID(), name: at.label, note: "", excerpt, created: now() };
-  change(draft => { entry(draft, book).bookmarks.push(mark); });
+  changeReading(book, record => { record.bookmarks.push(mark); });
   return mark;
 }
 
 export function editBookmark(bookID: string, id: string, fields: Partial<Pick<Bookmark, "name" | "note">>) {
-  change(draft => {
-    const mark = draft.readings[bookID]?.bookmarks.find(mark => mark.id === id);
+  changeReading(bookID, record => {
+    const mark = record.bookmarks.find(mark => mark.id === id);
     if (mark) Object.assign(mark, fields);
   });
 }
 
 export function removeBookmark(bookID: string, id: string) {
-  change(draft => {
-    const record = draft.readings[bookID];
-    if (record) record.bookmarks = record.bookmarks.filter(mark => mark.id !== id);
+  changeReading(bookID, record => {
+    record.bookmarks = record.bookmarks.filter(mark => mark.id !== id);
   });
 }
 
 export function createShelf(name: string) {
   const created: Shelf = { id: newID(), name, note: "", books: [], created: now() };
-  change(draft => { draft.shelves.push(created); });
+  changeShelves(draft => { draft.push(created); });
   return created;
 }
 
 export function editShelf(id: string, fields: Partial<Pick<Shelf, "name" | "note">>) {
-  change(draft => {
-    const target = draft.shelves.find(shelf => shelf.id === id);
+  changeShelves(draft => {
+    const target = draft.find(shelf => shelf.id === id);
     if (target) Object.assign(target, fields);
   });
 }
 
 export function deleteShelf(id: string) {
-  change(draft => { draft.shelves = draft.shelves.filter(shelf => shelf.id !== id); });
+  shelves.set(shelves.get().filter(shelf => shelf.id !== id));
 }
 
 export function toggleShelfBook(id: string, book: Brief) {
-  change(draft => {
-    const target = draft.shelves.find(shelf => shelf.id === id);
+  changeShelves(draft => {
+    const target = draft.find(shelf => shelf.id === id);
     if (!target) return;
     const without = target.books.filter(other => other.id !== book.id);
     target.books = without.length === target.books.length ? [...without, book] : without;
@@ -199,7 +234,6 @@ export const drafts = {
     } catch {
       // Without storage the draft lives only in the open editor.
     }
-    dispatchEvent(new CustomEvent("bookshelf:draft", { detail: id }));
   },
 };
 

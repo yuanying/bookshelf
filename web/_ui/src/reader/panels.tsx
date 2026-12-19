@@ -1,7 +1,7 @@
 import { useEffect, useState } from "preact/hooks";
 import type { SearchExcerpt, View } from "foliate-js/view.js";
 import { editBookmark, removeBookmark, setReaderPrefs, type Bookmark, type ReaderPrefs } from "../library";
-import { Reviews } from "../reviews";
+import { Reviews, type Quote } from "../reviews";
 import { themes } from "./engine";
 
 export function TOCPanel({ items, current, go }: {
@@ -9,15 +9,20 @@ export function TOCPanel({ items, current, go }: {
   current: string;
   go: (href: string) => void;
 }) {
+  const [term, setTerm] = useState("");
   if (items.length === 0) return <p className="quiet">この本には目次がありません。</p>;
   return (
-    <ol className="toc" role="list">
-      {items.map(entry => (
-        <li key={entry.href + entry.label} style={{ paddingInlineStart: entry.depth + "em" }}>
-          <button aria-current={entry.label === current ? "true" : undefined} onClick={() => go(entry.href)}>{entry.label}</button>
-        </li>
-      ))}
-    </ol>
+    <>
+      {items.length > 10 && <input type="search" aria-label="章を探す" placeholder="章を探す"
+        value={term} onInput={event => setTerm(event.currentTarget.value)} />}
+      <ol className="toc" role="list">
+        {items.filter(entry => entry.label.includes(term.trim())).map(entry => (
+          <li key={entry.href + entry.label} style={{ paddingInlineStart: entry.depth + "em" }}>
+            <button aria-current={entry.label === current ? "true" : undefined} onClick={() => go(entry.href)}>{entry.label}</button>
+          </li>
+        ))}
+      </ol>
+    </>
   );
 }
 
@@ -26,7 +31,7 @@ export function MarksPanel({ bookID, marks, here, toggle, go }: {
   marks: Bookmark[];
   here: Bookmark[];
   toggle: () => void;
-  go: (cfi: string) => void;
+  go: (mark: Bookmark) => void;
 }) {
   const sorted = [...marks].sort((a, b) => a.fraction - b.fraction);
   return (
@@ -40,7 +45,7 @@ export function MarksPanel({ bookID, marks, here, toggle, go }: {
           <li key={mark.id} className="mark-card" data-here={here.includes(mark) ? "" : undefined}>
             <input className="mark-name" aria-label="しおりの名前" value={mark.name} placeholder="しおりの名前"
               onInput={event => editBookmark(bookID, mark.id, { name: event.currentTarget.value })} />
-            <button className="mark-jump" onClick={() => go(mark.cfi)}>
+            <button className="mark-jump" onClick={() => go(mark)}>
               <span className="mark-percent">{Math.round(mark.fraction * 100)}%</span>
               <span className="quiet">{mark.excerpt}…</span>
             </button>
@@ -113,11 +118,11 @@ export function SearchPanel({ view, close }: { view: View; close: () => void }) 
   );
 }
 
-export function ReviewPanel({ id, story }: { id: string; story: boolean }) {
+export function ReviewPanel({ id, story, quote }: { id: string; story: boolean; quote?: Quote }) {
   return (
     <>
       <p className="quiet">{story ? "この話の感想です。" : "この本の感想です。"}本文を選ぶと、引用を持ってこられます。</p>
-      <Reviews id={id} heading={false} />
+      <Reviews id={id} heading={false} quote={quote} />
     </>
   );
 }

@@ -22,6 +22,8 @@ declare module "foliate-js/view.js" {
     setStyles(css: string): void;
     next(distance?: number): Promise<void>;
     prev(distance?: number): Promise<void>;
+    readonly pages: number;
+    readonly scrolled: boolean;
     readonly atEnd: boolean;
     readonly atStart: boolean;
   }
@@ -32,7 +34,8 @@ declare module "foliate-js/view.js" {
     open(book: Blob | Book): Promise<void>;
     close(): void;
     init(options: { lastLocation?: string | null; showTextStart?: boolean }): Promise<void>;
-    goTo(target: string | number): Promise<unknown>;
+    goTo(target: string | number): Promise<{ index: number } | undefined>;
+    getSectionFractions(): number[];
     goToFraction(fraction: number): Promise<void>;
     next(distance?: number): Promise<void>;
     prev(distance?: number): Promise<void>;

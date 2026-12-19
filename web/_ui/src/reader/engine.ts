@@ -1,6 +1,6 @@
 import "foliate-js/view.js";
 import type { Location, TOCItem, View } from "foliate-js/view.js";
-import type { ReaderPrefs } from "../library";
+import type { Locator, ReaderPrefs } from "../library";
 
 export const themes: Record<ReaderPrefs["theme"], { name: string; page: string; ink: string; link: string }> = {
   paper: { name: "生成り", page: "#f5efe2", ink: "#2b2620", link: "#9a3d24" },
@@ -89,11 +89,19 @@ function plainText(range: Range | undefined) {
   return (copy.textContent ?? "").replace(/\s+/g, "");
 }
 
-function place(view: View, location: Location): Place {
+function place(view: View, location: Location, boundaries: number[]): Place {
   const text = plainText(location.range);
+  // foliate reports the end of a spread. Its midpoint reopens on that spread,
+  // even on the last page before a chapter break.
+  let fraction = location.fraction ?? 0;
+  const pages = view.renderer.pages - 2;
+  if (location.section && !view.renderer.scrolled && pages > 0) {
+    const i = location.section.current;
+    fraction -= (boundaries[i + 1] - boundaries[i]) / (2 * pages);
+  }
   return {
     cfi: location.cfi,
-    fraction: Math.min(1, Math.max(0, location.fraction ?? 0)),
+    fraction: Math.min(1, Math.max(0, fraction)),
     label: location.tocItem?.label?.trim() ?? "",
     excerpt: text.slice(0, 48),
     atEnd: view.renderer.atEnd,
@@ -115,18 +123,22 @@ function afterSnap(act: () => void) {
   requestAnimationFrame(() => requestAnimationFrame(act));
 }
 
-/**
- * Opens an EPUB in the stage. `start` is a CFI, or a spine index for a first visit.
- * The view lays the book out once, so a change of writing direction needs a new view.
- */
-export async function openView(stage: HTMLElement, file: Blob, prefs: ReaderPrefs, start: string | number | null, handlers: Handlers) {
+type Target = Pick<Locator, "cfi" | "fraction">;
+
+export async function restoreLocation(view: View, target: Target) {
+  const resolved = target.cfi.startsWith("epubcfi(") && await view.goTo(target.cfi);
+  if (!resolved || !view.book.sections[resolved.index]) await view.goToFraction(target.fraction);
+}
+
+export async function openView(stage: HTMLElement, file: Blob, prefs: ReaderPrefs, start: Target | number | null, handlers: Handlers) {
   const view = document.createElement("foliate-view") as View;
   stage.replaceChildren(view);
   await view.open(new File([file], "book.epub", { type: "application/epub+zip" }));
   applyPrefs(view, prefs);
 
+  const boundaries = view.getSectionFractions();
   view.addEventListener("relocate", event => {
-    handlers.place(place(view, (event as CustomEvent<Location>).detail));
+    handlers.place(place(view, (event as CustomEvent<Location>).detail, boundaries));
   });
   view.addEventListener("load", event => {
     const { doc } = (event as CustomEvent<{ doc: Document }>).detail;
@@ -180,7 +192,7 @@ export async function openView(stage: HTMLElement, file: Blob, prefs: ReaderPref
   // The paginator lays out on its first resize notification. If that arrives while
   // the first page is still loading, it reads a body that is not there yet.
   await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-  if (typeof start === "string") await view.init({ lastLocation: start });
+  if (start && typeof start === "object") await restoreLocation(view, start);
   else if (start !== null && start > 0) await view.goTo(start);
   else await view.init({ showTextStart: false });
   return view;

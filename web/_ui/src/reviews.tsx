@@ -9,14 +9,16 @@ function when(date: string) {
 }
 
 /** Everyone's reviews of one item, with the owner's own review editable in place. */
-export function Reviews({ id, heading = true }: { id: string; heading?: boolean }) {
+export type Quote = { text: string; consumed: () => void };
+
+export function Reviews({ id, heading = true, quote }: { id: string; heading?: boolean; quote?: Quote }) {
   const result = useRequest(itemURL(id) + "/reviews", reviewList);
   if (result.kind === "loading") return <p role="status" className="quiet">感想を読み込んでいます…</p>;
   if (result.kind === "error") return <p role="alert">{result.message}</p>;
-  return <Entries key={id} id={id} initial={result.data} heading={heading} />;
+  return <Entries key={id} id={id} initial={result.data} heading={heading} quote={quote} />;
 }
 
-function Entries({ id, initial, heading }: { id: string; initial: ReviewList; heading: boolean }) {
+function Entries({ id, initial, heading, quote }: { id: string; initial: ReviewList; heading: boolean; quote?: Quote }) {
   const writer = initial.current_writer_id;
   const [entries, setEntries] = useState(initial.reviews);
   const mine = entries.find(entry => entry.writer_id === writer);
@@ -27,12 +29,11 @@ function Entries({ id, initial, heading }: { id: string; initial: ReviewList; he
   const editing = !mine || draft !== null;
 
   useEffect(() => {
-    const quoted = (event: Event) => {
-      if ((event as CustomEvent<string>).detail === id) setDraft(drafts.get(id));
-    };
-    addEventListener("bookshelf:draft", quoted);
-    return () => removeEventListener("bookshelf:draft", quoted);
-  }, [id]);
+    if (!quote || busy) return;
+    const base = draft ?? mine?.body ?? "";
+    write((base ? base.trimEnd() + "\n\n" : "") + quote.text + "\n\n");
+    quote.consumed();
+  }, [quote, busy]);
 
   function write(body: string | null) {
     setDraft(body);
