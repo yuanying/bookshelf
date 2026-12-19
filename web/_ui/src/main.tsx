@@ -37,7 +37,7 @@ function App() {
       </header>
       <main id="main">
         {route.page === "item" ? <Book key={route.id} id={route.id} />
-          : route.page === "collections" ? <Collections series={route.series} shelf={route.shelf} status={route.status} />
+          : route.page === "collections" ? <Collections {...route} />
             : route.page === "reviews" ? <ReviewsPage missing={route.missing} />
               : <Shelf search={route.search} />}
       </main>

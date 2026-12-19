@@ -1,11 +1,14 @@
 import { useState } from "preact/hooks";
+import * as v from "valibot";
 import { authorList, formatDate, useRequest, type Hit } from "./api";
 import { useBooks } from "./books";
 import {
-  createShelf, deleteShelf, editShelf, statuses, statusNames, toggleShelfBook, useLibrary, type Brief, type Library, type Status,
+  createShelf, deleteRule, deleteShelf, editShelf, saveRule, statuses, statusNames, toggleShelfBook,
+  useLibrary, type Brief, type Library, type Status,
 } from "./library";
 import { BookTile, Cover, Empty, Progress } from "./parts";
-import { href, navigate } from "./router";
+import { href, navigate, type Route } from "./router";
+import { ruleFields, seriesRule } from "./rules";
 import { SeriesTile } from "./shelf";
 import { plainTitle, volumeLabel } from "./series";
 
@@ -40,6 +43,10 @@ function SeriesPage({ name, library }: { name: string; library: Library }) {
       <h1>{series.name}</h1>
       <p className="row byline">
         <span>{series.author}</span>
+        <button className="button" onClick={() => {
+          const rule = saveRule(seriesRule(series, books.all));
+          navigate(href.collections({ rule }), { replace: true });
+        }}>規則にする</button>
         <span className="quiet">全 {series.volumes.length} 冊</span>
         {next && <a className="button primary" href={href.read(next.id)}>
           {library.readings[next.id]?.last ? "続きから読む" : "次に読む"}：{volumeLabel(series.name, next.title)}
@@ -55,6 +62,56 @@ function SeriesPage({ name, library }: { name: string; library: Library }) {
         ))}
       </ol>
       <p className="quiet note">著者と書名から自動でまとめています。同じ著者で、書名の先頭が同じで巻数や副題が続く本、または末尾のシリーズ名が同じ本を 1 つにします。</p>
+    </>
+  );
+}
+
+function RulePage({ id, library }: { id: string; library: Library }) {
+  const { books, error } = useBooks();
+  const [notice, setNotice] = useState<{ role: "alert" | "status"; text: string }>();
+  if (error) return <p role="alert">{error}</p>;
+  if (!books) return <p role="status" className="quiet">本棚を読み込んでいます…</p>;
+  const group = books.groups.find(group => group.rule.id === id);
+  if (!group && id !== "new") return <Empty>この規則は見つかりません。</Empty>;
+  const rule = group?.rule;
+  return (
+    <>
+      <p className="eyebrow"><a href={href.collections()}>コレクション</a> · 規則のコレクション</p>
+      <h1>{rule?.name ?? "規則を作る"}</h1>
+      <p className="quiet">題と第一著者の両方に一致する本を集めます。空欄はすべてに一致します。題は全角英数字を半角にし、末尾のレーベルを除いて照合します。</p>
+      <form className="filter-grid rule-form" onInput={() => setNotice(undefined)} onSubmit={event => {
+        event.preventDefault();
+        const parsed = v.safeParse(ruleFields, Object.fromEntries(new FormData(event.currentTarget)));
+        if (!parsed.success) {
+          setNotice({ role: "alert", text: parsed.issues[0].message });
+          return;
+        }
+        const saved = saveRule(parsed.output, rule?.id);
+        if (!rule) navigate(href.collections({ rule: saved }), { replace: true });
+        else setNotice({ role: "status", text: "保存しました。" });
+      }}>
+        <label>規則の名前<input name="name" required defaultValue={rule?.name} /></label>
+        <label>対象の収集<select name="collection">
+          <option value="both">Kindle となろう</option>
+          <option value="kindle" selected={rule?.collection === "kindle"}>Kindle</option>
+          <option value="narou" selected={rule?.collection === "narou"}>なろう</option>
+        </select></label>
+        <label>題の正規表現<input name="title" defaultValue={rule?.title} placeholder="例: ^灯台守" /></label>
+        <label>第一著者の正規表現<input name="author" defaultValue={rule?.author} placeholder="例: ^汐見 航$" /></label>
+        <button className="button primary">規則を保存</button>
+      </form>
+      {notice && <p role={notice.role}>{notice.text}</p>}
+      {group && <>
+        <h2 className="section-title">該当する本 <span className="count">{group.volumes.length} 冊</span></h2>
+        <ul className="grid" role="list">
+          {group.volumes.map(book => <li key={book.id}><BookTile book={book} reading={library.readings[book.id]} /></li>)}
+        </ul>
+        <p className="more"><button className="button small" onClick={() => {
+          if (!confirm(`「${group.rule.name}」の規則を削除しますか？本は消えません。`)) return;
+          deleteRule(id);
+          navigate(href.collections(), { replace: true });
+        }}>規則を削除</button></p>
+      </>}
     </>
   );
 }
@@ -138,11 +195,26 @@ function Authors() {
   );
 }
 
+function CollectionTile({ name, books, url }: { name: string; books: Brief[] | Hit[]; url: string }) {
+  return (
+    <li>
+      <a className="tile stack" href={url}>
+        <span className="stack-covers" data-empty={books.length === 0 ? "" : undefined}>
+          {books.slice(0, 3).reverse().map(book => <Cover key={book.id} book={book} />)}
+        </span>
+        <span className="tile-text">
+          <strong className="tile-title">{name}</strong>
+          <span className="quiet">{books.length} 冊</span>
+        </span>
+      </a>
+    </li>
+  );
+}
+
 function Overview({ library }: { library: Library }) {
   const { books, error } = useBooks();
   const [name, setName] = useState("");
   const count = (status: Status) => Object.values(library.readings).filter(record => record.status === status).length;
-  const covers = (shelfBooks: Brief[]) => shelfBooks.slice(0, 3).reverse();
   return (
     <>
       <h1>コレクション</h1>
@@ -160,17 +232,7 @@ function Overview({ library }: { library: Library }) {
         <h2 className="section-title">自分で作ったコレクション <span className="count">{library.shelves.length}</span></h2>
         <ul className="grid" role="list">
           {library.shelves.map(shelf => (
-            <li key={shelf.id}>
-              <a className="tile stack" href={href.collections({ shelf: shelf.id })}>
-                <span className="stack-covers" data-empty={shelf.books.length === 0 ? "" : undefined}>
-                  {covers(shelf.books).map(book => <Cover key={book.id} book={book} />)}
-                </span>
-                <span className="tile-text">
-                  <strong className="tile-title">{shelf.name}</strong>
-                  <span className="quiet">{shelf.books.length} 冊</span>
-                </span>
-              </a>
-            </li>
+            <CollectionTile key={shelf.id} name={shelf.name} books={shelf.books} url={href.collections({ shelf: shelf.id })} />
           ))}
         </ul>
         <form className="row" onSubmit={event => {
@@ -184,12 +246,22 @@ function Overview({ library }: { library: Library }) {
         </form>
       </section>
       <section className="shelf-section">
+        <h2 className="section-title">規則のコレクション {books && <span className="count">{books.groups.length}</span>}</h2>
+        <p className="quiet">Kindle となろうの本を題と第一著者で集めます。規則に合う本は自動シリーズから外れます。</p>
+        <ul className="grid" role="list">
+          {books?.groups.map(({ rule, volumes }) => (
+            <CollectionTile key={rule.id} name={rule.name} books={volumes} url={href.collections({ rule: rule.id })} />
+          ))}
+        </ul>
+        <p><a className="button" href={href.collections({ rule: "new" })}>規則を作る</a></p>
+      </section>
+      <section className="shelf-section">
         <h2 className="section-title">シリーズ <span className="auto">自動</span> {books && <span className="count">{books.series.length}</span>}</h2>
         <p className="quiet">著者と書名からまとめています。EPUB にシリーズの情報が無いためです。</p>
         {error && <p role="alert">{error}</p>}
         {books && (books.series.length === 0 ? <Empty>シリーズになる本はまだありません。</Empty>
           : <ul className="grid" role="list">
-            {books.series.map((found: { key: string; name: string; author: string; volumes: Hit[] }) =>
+            {books.series.map(found =>
               <li key={found.key}><SeriesTile series={found} library={library} /></li>)}
           </ul>)}
       </section>
@@ -202,15 +274,16 @@ function Overview({ library }: { library: Library }) {
   );
 }
 
-export function Collections({ series, shelf, status }: { series: string | null; shelf: string | null; status: string | null }) {
+export function Collections({ rule, series, shelf, status }: Extract<Route, { page: "collections" }>) {
   const library = useLibrary();
   const known = statuses.find(name => name === status);
   return (
     <div className="page">
-      {series ? <SeriesPage name={series} library={library} />
-        : shelf ? <ShelfPage id={shelf} library={library} />
-          : known ? <StatusPage status={known} library={library} />
-            : <Overview library={library} />}
+      {rule ? <RulePage key={rule} id={rule} library={library} />
+        : series ? <SeriesPage name={series} library={library} />
+          : shelf ? <ShelfPage id={shelf} library={library} />
+            : known ? <StatusPage status={known} library={library} />
+              : <Overview library={library} />}
     </div>
   );
 }

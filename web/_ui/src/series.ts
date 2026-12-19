@@ -3,7 +3,8 @@
 // subtitle, or a shared trailing series name.
 
 export type Titled = { id: string; collection: string; title: string; authors: string[] | null; date: string | null };
-export type Series<T> = { key: string; name: string; author: string; volumes: T[] };
+type Match = { name: string; edge: "start" | "end"; text: string };
+export type Series<T> = Match & { key: string; author: string; volumes: T[] };
 
 const edition = /^(完全版|新装版|決定版|特装版|合本版|電子版|文庫版|愛蔵版)$/;
 
@@ -43,7 +44,7 @@ function volumeNumber(rest: string): number | null {
   return null;
 }
 
-function sharedStart(a: string, b: string) {
+function sharedStart(a: string, b: string): Match | null {
   let length = 0;
   while (length < a.length && length < b.length && a[length] === b[length]) length++;
   const start = a.slice(0, length).trimEnd();
@@ -51,10 +52,10 @@ function sharedStart(a: string, b: string) {
     const rest = title.slice(start.length);
     return rest === "" || rest.startsWith(" ") || volumeNumber(rest) !== null;
   };
-  return [...start].length >= 4 && follows(a) && follows(b) ? start : null;
+  return [...start].length >= 4 && follows(a) && follows(b) ? { name: start, edge: "start", text: start } : null;
 }
 
-function sharedEnd(a: string, b: string) {
+function sharedEnd(a: string, b: string): Match | null {
   const left = a.split(" "), right = b.split(" ");
   const shared: string[] = [];
   while (shared.length < Math.min(left.length, right.length) - 1 &&
@@ -62,7 +63,7 @@ function sharedEnd(a: string, b: string) {
     shared.unshift(left[left.length - 1 - shared.length]);
   }
   const name = shared.filter(word => !edition.test(word)).join(" ");
-  return [...name].length >= 4 ? name : null;
+  return [...name].length >= 4 ? { name, edge: "end", text: shared.join(" ") } : null;
 }
 
 export function detectSeries<T extends Titled>(items: T[]): Series<T>[] {
@@ -76,20 +77,21 @@ export function detectSeries<T extends Titled>(items: T[]): Series<T>[] {
   const found: Series<T>[] = [];
   for (const group of groups.values()) {
     const titles = group.map(item => plainTitle(item.title));
-    const names = new Map<number, string>();
+    const matches = new Map<number, Match>();
     const root = group.map((_, index) => index);
     const find = (index: number): number => root[index] === index ? index : root[index] = find(root[index]);
     for (let i = 0; i < group.length; i++) {
       for (let j = i + 1; j < group.length; j++) {
-        const name = sharedStart(titles[i], titles[j]) ?? sharedEnd(titles[i], titles[j]);
-        if (!name) continue;
+        const match = sharedStart(titles[i], titles[j]) ?? sharedEnd(titles[i], titles[j]);
+        if (!match) continue;
         const a = find(i), b = find(j);
-        const known = [names.get(a), names.get(b), name].filter(n => n !== undefined);
+        const known = [matches.get(a), matches.get(b), match].filter(n => n !== undefined);
         root[b] = a;
-        names.set(a, known.reduce((short, n) => n.length < short.length ? n : short));
+        matches.set(a, known.reduce((short, n) => n.name.length < short.name.length ? n : short));
       }
     }
-    for (const [index, name] of names) {
+    for (const [index, match] of matches) {
+      const { name } = match;
       if (find(index) !== index) continue;
       const members = group.map((item, i) => ({ item, title: titles[i] })).filter((_, i) => find(i) === index);
       const numbers = members.map(member => member.title.startsWith(name) ? volumeNumber(member.title.slice(name.length)) : null);
@@ -100,7 +102,7 @@ export function detectSeries<T extends Titled>(items: T[]): Series<T>[] {
       const first = order[0].item;
       found.push({
         key: first.collection + ":" + first.authors![0] + ":" + name,
-        name,
+        ...match,
         author: first.authors![0],
         volumes: order.map(member => member.item),
       });

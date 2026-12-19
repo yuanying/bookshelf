@@ -100,6 +100,29 @@ test("同じ著者の続き物は 1 つのシリーズにまとまり、巻の�
   ]);
 });
 
+test("自動シリーズを規則にして対象を絞り、削除すると元のシリーズに戻る", async ({ page }) => {
+  await page.goto("/?view=collections");
+  const series = page.getByRole("link", { name: /灯台守の航海日誌/ });
+  await series.click();
+  await page.getByRole("button", { name: "規則にする" }).click();
+  await expect(page.getByRole("listitem")).toHaveCount(3);
+  await expect(page.getByLabel("対象の収集")).toHaveValue("kindle");
+  const title = page.getByLabel("題の正規表現");
+  await title.fill("[");
+  await page.getByRole("button", { name: "規則を保存" }).click();
+  await expect(page.getByRole("alert")).toContainText("題");
+  await title.fill("III$");
+  await page.getByLabel("規則の名前").fill("最後の巻");
+  await page.getByRole("button", { name: "規則を保存" }).click();
+  await page.goto("/?view=collections");
+  await expect(series).toContainText("2 冊");
+  await page.getByRole("link", { name: /最後の巻/ }).click();
+  await expect(page.getByRole("listitem").getByRole("strong")).toHaveText(["灯台守の航海日誌 北洋測候所記録III"]);
+  page.once("dialog", dialog => dialog.accept());
+  await page.getByRole("button", { name: "規則を削除" }).click();
+  await expect(series).toContainText("3 冊");
+});
+
 test("自分で作ったコレクションに入れた本が、コレクションの画面に並ぶ", async ({ page }) => {
   await page.goto("/?item=" + encodeURIComponent("kindle:asin:B0FIXTURE8"));
   await page.getByText("コレクションに追加").click();
