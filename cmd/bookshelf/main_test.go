@@ -43,10 +43,10 @@ func TestAPIIsClosedWithoutWebAuthentication(t *testing.T) {
 
 func TestManualScanMakesSearchResultAvailableByID(t *testing.T) {
 	root := t.TempDir()
-	if err := os.Mkdir(filepath.Join(root, "tech"), 0700); err != nil {
+	if err := os.Mkdir(filepath.Join(root, "kindle"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(root, "tech", "[A] 100%.pdf"), nil, 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(root, "kindle", "[A] 100%.epub"), fixtureEPUB(t, fixtureBook{title: "100%", author: "A"}), 0600); err != nil {
 		t.Fatal(err)
 	}
 	index, err := catalog.Open(root, filepath.Join(t.TempDir(), "index.db"))
@@ -61,7 +61,7 @@ func TestManualScanMakesSearchResultAvailableByID(t *testing.T) {
 		t.Fatalf("scan %d %s", w.Code, w.Body)
 	}
 	w = httptest.NewRecorder()
-	h.ServeHTTP(w, httptest.NewRequest("GET", "/api/search?query=%25&author=A&collection=tech&limit=1", nil))
+	h.ServeHTTP(w, httptest.NewRequest("GET", "/api/search?query=%25&author=A&collection=kindle&limit=1", nil))
 	var page struct{ Items []struct{ ID string } }
 	if err := json.Unmarshal(w.Body.Bytes(), &page); err != nil || len(page.Items) != 1 || page.Items[0].ID == "" {
 		t.Fatalf("search %s: %v", w.Body, err)
@@ -72,7 +72,7 @@ func TestManualScanMakesSearchResultAvailableByID(t *testing.T) {
 		Title string
 		Files []struct{ Path string }
 	}
-	if err := json.Unmarshal(w.Body.Bytes(), &book); err != nil || book.Title != "100%" || len(book.Files) != 1 || book.Files[0].Path != "tech/[A] 100%.pdf" {
+	if err := json.Unmarshal(w.Body.Bytes(), &book); err != nil || book.Title != "100%" || len(book.Files) != 1 || book.Files[0].Path != "kindle/[A] 100%.epub" {
 		t.Fatalf("detail %s: %v", w.Body, err)
 	}
 }

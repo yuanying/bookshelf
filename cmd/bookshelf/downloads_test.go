@@ -36,10 +36,11 @@ func downloadShelf(t *testing.T, files map[string]string) (*catalog.Index, http.
 }
 
 func TestDownloadOriginal(t *testing.T) {
-	const name = "本 100%.zip"
+	const name = "本 100%.mobi"
 	idx, h := downloadShelf(t, map[string]string{
-		"comics/棚/" + name:    "0123456789",
-		"comics/棚/本 100%.pdf": "unindexed",
+		"kindle/棚/本 100%.epub": string(fixtureEPUB(t, fixtureBook{title: "本"})),
+		"kindle/棚/" + name:     "0123456789",
+		"kindle/棚/本 100%.pdf":  "unindexed",
 	})
 	page, err := idx.Search(t.Context(), catalog.SearchParams{})
 	if err != nil || len(page.Items) != 1 {
@@ -48,7 +49,7 @@ func TestDownloadOriginal(t *testing.T) {
 	url := "/api/items/" + string(page.Items[0].ID) + "/download?format="
 	t.Run("resume with original filename", func(t *testing.T) {
 		w := httptest.NewRecorder()
-		r := httptest.NewRequest("GET", url+"zip", nil)
+		r := httptest.NewRequest("GET", url+"mobi", nil)
 		r.Header.Set("Range", "bytes=3-")
 		h.ServeHTTP(w, r)
 		if w.Code != 206 || w.Body.String() != "3456789" {

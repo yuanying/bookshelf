@@ -143,10 +143,8 @@ func (idx *Index) Scan(ctx context.Context) (Stats, error) {
 	if err := rows.Err(); err != nil {
 		return Stats{}, err
 	}
-	for _, collection := range []model.Collection{model.CollectionKindle, model.CollectionTech, model.CollectionComics} {
-		if err := s.books(collection); err != nil {
-			return Stats{}, err
-		}
+	if err := s.kindle(); err != nil {
+		return Stats{}, err
 	}
 	if err := s.narou(); err != nil {
 		return Stats{}, err

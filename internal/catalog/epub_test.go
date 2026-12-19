@@ -32,6 +32,7 @@ func epubWithMetadata(t *testing.T, metadata string) string {
  <item id="a" href="a.xhtml"/><item id="b" href="b.xhtml"/>
  <item id="nav" properties="nav" href="../nav.xhtml"/></manifest>
  <spine><itemref idref="b"/><itemref idref="a"/></spine></package>`,
+		"OPS/front.jpg": "cover",
 		"OPS/nav.xhtml": `<html xmlns:epub="urn:epub"><nav epub:type="toc"><a href="pkg/a.xhtml">後</a><a href="pkg/b.xhtml#p">先</a></nav></html>`,
 	} {
 		w, err := z.Create(name)
@@ -169,13 +170,13 @@ func TestNestedEPUBUsesOPFAndSpineRatherThanFileOrder(t *testing.T) {
 
 func TestFailedReadKeepsLastCompleteIndex(t *testing.T) {
 	root := t.TempDir()
-	put(t, root, "tech/one.pdf", "")
+	put(t, root, "kindle/one.epub", epubWithMetadata(t, ""))
 	c := open(t, root)
 	if _, err := c.Scan(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	put(t, root, "tech/two.pdf", "second")
-	put(t, root, "tech/unfinished.epub", "partial")
+	put(t, root, "kindle/two.epub", sampleEPUB(t))
+	put(t, root, "kindle/unfinished.epub", "partial")
 	if _, err := c.Scan(t.Context()); err == nil {
 		t.Fatal("accepted partial book")
 	}

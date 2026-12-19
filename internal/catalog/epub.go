@@ -127,7 +127,7 @@ func ReadEPUB(f fs.File) (*EPUB, error) {
 		file := archivePath(name, entry.Href)
 		paths[entry.ID] = file
 		properties := strings.Fields(entry.Properties)
-		if slices.Contains(properties, "cover-image") || entry.ID == coverID {
+		if slices.Contains(properties, "cover-image") || (coverID != "" && entry.ID == coverID && epub.cover == "") {
 			epub.cover = file
 		}
 		if slices.Contains(properties, "nav") {
@@ -154,6 +154,16 @@ func ReadEPUB(f fs.File) (*EPUB, error) {
 	return epub, nil
 }
 
+// CoverImage returns the OPF-designated archive entry, not the first illustration.
+func (book *EPUB) CoverImage() (*zip.File, error) {
+	for _, entry := range book.File {
+		if book.cover != "" && entry.Name == book.cover {
+			return entry, nil
+		}
+	}
+	return nil, fs.ErrNotExist
+}
+
 func (s *scan) epub(item *model.Item) error {
 	f, err := s.fs.Open(item.Files[0].Path)
 	if err != nil {
@@ -174,7 +184,9 @@ func (s *scan) epub(item *model.Item) error {
 	item.Identifiers = pkg.Identifiers
 	item.Synopsis = pkg.Description
 	item.Tags = pkg.Subjects
-	item.Cover = book.cover
+	if cover, err := book.CoverImage(); err == nil {
+		item.Cover = cover.Name
+	}
 	for _, chapter := range book.Spine {
 		item.Parts = append(item.Parts, model.Part{ID: chapter.Path, Title: cmp.Or(chapter.Title, chapter.id)})
 	}

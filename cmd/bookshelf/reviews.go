@@ -19,6 +19,11 @@ func registerReviews(mux *http.ServeMux, store *reviews.Store) {
 		entries, err := store.Missing(r.Context())
 		respond(w, reviewList{reviews.Writer(r.Context()), entries}, err)
 	})
+	mux.HandleFunc("GET /api/reviews", func(w http.ResponseWriter, r *http.Request) {
+		const newest = 50
+		entries, err := store.Recent(r.Context(), newest)
+		respond(w, reviewList{reviews.Writer(r.Context()), entries}, err)
+	})
 	mux.HandleFunc("GET /api/items/{id}/reviews", func(w http.ResponseWriter, r *http.Request) {
 		entries, err := store.ByItem(r.Context(), model.ItemID(r.PathValue("id")))
 		respond(w, reviewList{reviews.Writer(r.Context()), entries}, err)

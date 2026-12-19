@@ -94,6 +94,24 @@ func (idx *Index) OpenEpisodes(ctx context.Context, id model.ItemID) (*Episodes,
 	return nil, fs.ErrNotExist
 }
 
+// A missing or incomplete conversion must not hide the original YAML novel.
+func (s *scan) narouCover(name string) string {
+	f, err := s.fs.Open(name)
+	if err != nil {
+		return ""
+	}
+	defer func() { _ = f.Close() }()
+	book, err := ReadEPUB(f)
+	if err != nil {
+		return ""
+	}
+	cover, err := book.CoverImage()
+	if err != nil {
+		return ""
+	}
+	return cover.Name
+}
+
 func (s *scan) narou() error {
 	novels, err := listing(s, novelListing, parseNovels)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -132,12 +150,18 @@ func (s *scan) narou() error {
 		if err != nil {
 			return err
 		}
-		if err := s.add(item, stamp, func(it *model.Item) error {
+		if err := s.add(item, "cover:"+stamp, func(it *model.Item) error {
 			contents, err := readTOC(s.fs, toc)
 			if err != nil {
 				return err
 			}
 			it.Synopsis = contents.Story
+			for _, file := range it.Files {
+				if file.Format == model.FormatEPUB {
+					it.Cover = s.narouCover(file.Path)
+					break
+				}
+			}
 			for _, episode := range contents.Subtitles {
 				it.Parts = append(it.Parts, model.Part{ID: episode.Index, Title: episode.Subtitle})
 			}

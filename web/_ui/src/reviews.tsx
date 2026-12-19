@@ -1,30 +1,52 @@
-import { useState } from "preact/hooks";
+import { useEffect, useState } from "preact/hooks";
 import { parse } from "valibot";
-import { itemURL, message, request, review, reviewList, useRequest, type ReviewList } from "./api";
+import { forget, item, itemURL, message, request, review, reviewList, useRequest, type ReviewList } from "./api";
+import { drafts } from "./library";
+import { href } from "./router";
 
-export function Reviews({ id }: { id?: string }) {
-  const result = useRequest(id ? itemURL(id) + "/reviews" : "/api/reviews/missing", reviewList);
-  if (result.kind === "loading") return <p role="status">感想を読み込んでいます…</p>;
-  if (result.kind === "error") return <p role="alert">{result.message}</p>;
-  return <Entries id={id} initial={result.data} />;
+function when(date: string) {
+  return new Date(date).toLocaleString("ja-JP", { timeZone: "Asia/Tokyo", dateStyle: "medium", timeStyle: "short" });
 }
 
-function Entries({ id, initial }: { id?: string; initial: ReviewList }) {
+/** Everyone's reviews of one item, with the owner's own review editable in place. */
+export type Quote = { text: string; consumed: () => void };
+
+export function Reviews({ id, heading = true, quote }: { id: string; heading?: boolean; quote?: Quote }) {
+  const result = useRequest(itemURL(id) + "/reviews", reviewList);
+  if (result.kind === "loading") return <p role="status" className="quiet">感想を読み込んでいます…</p>;
+  if (result.kind === "error") return <p role="alert">{result.message}</p>;
+  return <Entries key={id} id={id} initial={result.data} heading={heading} quote={quote} />;
+}
+
+function Entries({ id, initial, heading, quote }: { id: string; initial: ReviewList; heading: boolean; quote?: Quote }) {
   const writer = initial.current_writer_id;
   const [entries, setEntries] = useState(initial.reviews);
   const mine = entries.find(entry => entry.writer_id === writer);
-  const [draft, setDraft] = useState<string | null>(null);
+  const [draft, setDraft] = useState(() => drafts.get(id));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [status, setStatus] = useState("");
+  const editing = !mine || draft !== null;
 
-  async function change(itemID: string, body: string | null) {
+  useEffect(() => {
+    if (!quote || busy) return;
+    const base = draft ?? mine?.body ?? "";
+    write((base ? base.trimEnd() + "\n\n" : "") + quote.text + "\n\n");
+    quote.consumed();
+  }, [quote, busy]);
+
+  function write(body: string | null) {
+    setDraft(body);
+    drafts.set(id, body);
+  }
+
+  async function change(body: string | null) {
     if (body === null && !confirm("自分の感想を削除しますか？")) return;
     setBusy(true);
     setError("");
     setStatus("");
-    const url = itemURL(itemID) + "/review";
-    const others = entries.filter(entry => entry.item_id !== itemID || entry.writer_id !== writer);
+    const url = itemURL(id) + "/review";
+    const others = entries.filter(entry => entry.writer_id !== writer);
     try {
       if (body === null) {
         await request(url, { method: "DELETE" });
@@ -40,7 +62,10 @@ function Entries({ id, initial }: { id?: string; initial: ReviewList }) {
         setEntries([{ ...saved, item_missing: false }, ...others]);
         setStatus("感想を保存しました。");
       }
-      setDraft(null);
+      write(null);
+      forget("/api/reviews");
+      forget("/api/writers/");
+      forget(itemURL(id) + "/reviews");
     } catch (error) {
       setError(message(error));
     } finally {
@@ -50,45 +75,108 @@ function Entries({ id, initial }: { id?: string; initial: ReviewList }) {
 
   return (
     <section className="reviews" aria-label="感想">
-      {id && <div className="grid-head"><h2>感想</h2><span>{entries.length} 件</span></div>}
-      {id && (!mine || draft !== null) && (
-        <form className="panel" onSubmit={e => {
-          e.preventDefault();
-          if (draft?.trim()) void change(id, draft);
+      {heading && <h2 className="section-title">感想 <span className="count">{entries.length}</span></h2>}
+      {editing && (
+        <form className="review-editor" onSubmit={event => {
+          event.preventDefault();
+          if (draft?.trim()) void change(draft);
         }}>
-          <label>自分の感想 <span className="notice">{writer}</span>
-            <textarea aria-label="自分の感想" rows={4} value={draft ?? ""} disabled={busy}
-              onInput={e => setDraft(e.currentTarget.value)} />
-          </label>
-          <div className="actions">
-            <button className="action primary" disabled={busy || !draft?.trim()}>保存</button>
-            {mine && <button className="action" type="button" disabled={busy} onClick={() => {
-              setDraft(null);
+          <textarea aria-label="自分の感想" rows={5} value={draft ?? ""} disabled={busy}
+            placeholder="読んで思ったことを、ひとことでも。"
+            onInput={event => write(event.currentTarget.value)} />
+          <div className="row">
+            <button className="button primary" disabled={busy || !draft?.trim()}>保存</button>
+            {mine && <button className="button" type="button" disabled={busy} onClick={() => {
+              write(null);
               setError("");
             }}>キャンセル</button>}
+            <span className="quiet">{writer} として書きます。下書きはこのブラウザに残ります。</span>
           </div>
         </form>
       )}
       {error && <p role="alert">{error}</p>}
-      <p role="status" className="notice">{status}</p>
-      {!id && entries.length === 0 && <p className="notice">元の本が見つからない感想はありません。</p>}
+      <p role="status" className="quiet">{status}</p>
       {entries.map(entry => (
-        <article key={entry.item_id + "/" + entry.writer_id} className="panel">
-          <header className="actions">
-            <strong>{entry.writer_id}</strong>
-            <time className="notice" dateTime={entry.updated_at}>
-              {new Date(entry.updated_at).toLocaleString("ja-JP", { timeZone: "Asia/Tokyo" })}
-            </time>
-            {entry.item_missing && <span className="notice">{entry.item_id}</span>}
-            {entry.writer_id === writer && draft === null && <>
-              {id && !entry.item_missing && <button className="action" disabled={busy}
-                onClick={() => { setDraft(entry.body); setStatus(""); }}>編集</button>}
-              <button className="action" disabled={busy} onClick={() => change(entry.item_id, null)}>削除</button>
-            </>}
+        <article key={entry.writer_id} className={entry.writer_id === writer ? "review mine" : "review"}>
+          <header className="row">
+            <strong className="writer">{entry.writer_id}</strong>
+            <time className="quiet" dateTime={entry.updated_at}>{when(entry.updated_at)}</time>
+            {entry.writer_id === writer && !editing && <span className="row end">
+              <button className="button small" disabled={busy} onClick={() => { write(entry.body); setStatus(""); }}>編集</button>
+              <button className="button small" disabled={busy} onClick={() => change(null)}>削除</button>
+            </span>}
           </header>
           <p className="prose">{entry.body}</p>
         </article>
       ))}
+      {entries.length === 0 && !editing && <p className="quiet">まだ感想はありません。</p>}
     </section>
+  );
+}
+
+function BookTitle({ id }: { id: string }) {
+  const result = useRequest(itemURL(id), item);
+  return <a className="review-book" href={href.item(id)}>{result.kind === "ready" ? result.data.title : id}</a>;
+}
+
+function Feed({ url, empty, missing = false }: { url: string; empty: string; missing?: boolean }) {
+  const result = useRequest(url, reviewList);
+  const [removed, setRemoved] = useState<string[]>([]);
+  const [error, setError] = useState("");
+  if (result.kind === "loading") return <p role="status" className="quiet">感想を読み込んでいます…</p>;
+  if (result.kind === "error") return <p role="alert">{result.message}</p>;
+  const writer = result.data.current_writer_id;
+  const entries = result.data.reviews.filter(entry => !removed.includes(entry.item_id + "\n" + entry.writer_id));
+  async function remove(id: string) {
+    if (!confirm("自分の感想を削除しますか？")) return;
+    try {
+      await request(itemURL(id) + "/review", { method: "DELETE" });
+      setRemoved([...removed, id + "\n" + writer]);
+      forget("/api/reviews");
+      forget("/api/writers/");
+    } catch (error) {
+      setError(message(error));
+    }
+  }
+  return (
+    <div className="reviews">
+      {error && <p role="alert">{error}</p>}
+      {entries.length === 0 && <p className="quiet">{empty}</p>}
+      {entries.map(entry => (
+        <article key={entry.item_id + "\n" + entry.writer_id} className={entry.writer_id === writer ? "review mine" : "review"}>
+          <header className="row">
+            {entry.item_missing ? <span className="review-book gone">{entry.item_id}</span> : <BookTitle id={entry.item_id} />}
+            <strong className="writer">{entry.writer_id}</strong>
+            <time className="quiet" dateTime={entry.updated_at}>{when(entry.updated_at)}</time>
+            {missing && entry.writer_id === writer && <span className="row end">
+              <button className="button small" onClick={() => remove(entry.item_id)}>削除</button>
+            </span>}
+          </header>
+          <p className="prose">{entry.body}</p>
+        </article>
+      ))}
+    </div>
+  );
+}
+
+export function ReviewsPage({ missing }: { missing: boolean }) {
+  const everyone = useRequest("/api/reviews", reviewList);
+  const [mine, setMine] = useState(false);
+  const writer = everyone.kind === "ready" ? everyone.data.current_writer_id : null;
+  return (
+    <div className="page narrow">
+      <h1>感想</h1>
+      <nav className="tabs" aria-label="感想の種類">
+        <a href={href.reviews()} aria-current={!missing && !mine ? "page" : undefined} onClick={() => setMine(false)}>みんなの感想</a>
+        <a href={href.reviews()} aria-current={!missing && mine ? "page" : undefined} onClick={() => setMine(true)}>自分の感想</a>
+        <a href={href.reviews(true)} aria-current={missing ? "page" : undefined}>本が見つからない感想</a>
+      </nav>
+      {missing ? <>
+        <p className="quiet">本棚から消えた本に付いていた感想です。同じ場所に別の本を置いても引き継ぎません。</p>
+        <Feed url="/api/reviews/missing" empty="元の本が見つからない感想はありません。" missing />
+      </> : mine
+        ? writer && <Feed url={"/api/writers/" + encodeURIComponent(writer) + "/reviews"} empty="まだ感想を書いていません。本の詳細か、読んでいる画面から書けます。" />
+        : <Feed url="/api/reviews" empty="まだ感想はありません。" />}
+    </div>
   );
 }

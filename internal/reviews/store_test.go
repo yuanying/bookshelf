@@ -15,10 +15,10 @@ import (
 
 func library(t *testing.T, root string) (*catalog.Index, model.ItemID) {
 	t.Helper()
-	if err := os.Mkdir(filepath.Join(root, "tech"), 0700); err != nil {
+	if err := os.MkdirAll(filepath.Join(root, "yukkuri/db/raw"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(root, "tech", "example.pdf"), []byte("first"), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(root, "yukkuri/db/raw/1.html"), []byte(`<table><tr><td><img src="icoBadge"></td><td>anko1</td><td><a>本</a></td><td></td><td></td><td></td><td></td><td>5</td><td></td><td></td><td></td><td></td><td></td><td>23/01/02 00:00:00</td></tr></table>`), 0600); err != nil {
 		t.Fatal(err)
 	}
 	idx, err := catalog.Open(root, filepath.Join(t.TempDir(), "index.db"))
@@ -55,7 +55,7 @@ func TestLastReviewSurvivesRestartAndLossOfOriginalItem(t *testing.T) {
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Remove(filepath.Join(root, "tech", "example.pdf")); err != nil {
+	if err := os.Remove(filepath.Join(root, "yukkuri/db/raw/1.html")); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := idx.Scan(ctx); err != nil {
@@ -119,5 +119,24 @@ func TestRejectInvalidReviewWrites(t *testing.T) {
 		if _, err := s.Put(ctx, id, body); !errors.Is(err, reviews.ErrInvalidBody) {
 			t.Errorf("invalid body of %d bytes: %v", len(body), err)
 		}
+	}
+}
+
+func TestRecentListsEveryWritersNewestReviewsUpToTheLimit(t *testing.T) {
+	root := t.TempDir()
+	idx, id := library(t, root)
+	s, err := reviews.Open(root, filepath.Join(t.TempDir(), "reviews.db"), idx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	for _, writer := range []model.WriterID{"alice", "bob", "carol"} {
+		if _, err := s.Put(reviews.WithWriter(t.Context(), writer), id, string(writer)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := s.Recent(reviews.WithWriter(t.Context(), "alice"), 2)
+	if err != nil || len(got) != 2 || got[0].WriterID != "carol" || got[1].WriterID != "bob" {
+		t.Fatalf("recent: %+v %v", got, err)
 	}
 }

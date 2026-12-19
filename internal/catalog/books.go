@@ -20,7 +20,7 @@ func ignored(name string) bool {
 var kindleASIN = regexp.MustCompile(`^B0[A-Z0-9]{8}$`)
 
 func (s *scan) kindleBook(item model.Item) (model.Item, error) {
-	return cachedFile(s, item.Files[0].Path, "opf:", func() (model.Item, error) {
+	return cachedFile(s, item.Files[0].Path, "opf2:", func() (model.Item, error) {
 		if err := s.epub(&item); err != nil {
 			return model.Item{}, err
 		}
@@ -50,8 +50,8 @@ func (s *scan) contentHash(name string) (string, error) {
 	})
 }
 
-func (s *scan) books(collection model.Collection) error {
-	root := string(collection)
+func (s *scan) kindle() error {
+	const root = string(model.CollectionKindle)
 	var candidates []model.Item
 	asinCounts := make(map[model.ItemID]int)
 	err := fs.WalkDir(s.fs, root, func(name string, d fs.DirEntry, err error) error {
@@ -72,34 +72,27 @@ func (s *scan) books(collection model.Collection) error {
 		}
 		ext := path.Ext(name)
 		format := model.Format(strings.ToLower(strings.TrimPrefix(ext, ".")))
-		supported := format == model.FormatEPUB ||
-			collection == model.CollectionTech && format == model.FormatPDF ||
-			collection == model.CollectionComics && format == model.FormatZIP
-		if !supported {
+		if format != model.FormatEPUB {
 			return nil
 		}
 		title := strings.TrimSuffix(d.Name(), ext)
-		item := model.Item{Collection: collection, Title: title, Files: []model.File{{Format: format, Path: name}}}
+		item := model.Item{Collection: model.CollectionKindle, Title: title, Files: []model.File{{Format: format, Path: name}}}
 		if author, rest, ok := strings.Cut(strings.TrimPrefix(title, "["), "]"); strings.HasPrefix(title, "[") && ok {
 			item.Authors = []string{strings.TrimSpace(author)}
 			item.Title = strings.TrimSpace(rest)
 		}
-		if collection == model.CollectionKindle {
-			item, err = s.kindleBook(item)
-			if err != nil {
-				return err
-			}
-			if item.ID != "" {
-				asinCounts[item.ID]++
-			}
+		item, err = s.kindleBook(item)
+		if err != nil {
+			return err
 		}
-		if format == model.FormatEPUB {
-			mobi := strings.TrimSuffix(name, ext) + ".mobi"
-			if info, err := fs.Stat(s.fs, mobi); err == nil && info.Mode().IsRegular() {
-				item.Files = append(item.Files, model.File{Format: model.FormatMOBI, Path: mobi})
-			} else if err != nil && !errors.Is(err, fs.ErrNotExist) {
-				return err
-			}
+		if item.ID != "" {
+			asinCounts[item.ID]++
+		}
+		mobi := strings.TrimSuffix(name, ext) + ".mobi"
+		if info, err := fs.Stat(s.fs, mobi); err == nil && info.Mode().IsRegular() {
+			item.Files = append(item.Files, model.File{Format: model.FormatMOBI, Path: mobi})
+		} else if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
 		}
 		candidates = append(candidates, item)
 		return nil
@@ -121,11 +114,7 @@ func (s *scan) books(collection model.Collection) error {
 		}
 	}
 	for _, item := range books {
-		var read func(*model.Item) error
-		if collection != model.CollectionKindle && item.Files[0].Format == model.FormatEPUB {
-			read = s.epub
-		}
-		if err := s.add(item, "", read); err != nil {
+		if err := s.add(item, "", nil); err != nil {
 			return err
 		}
 	}

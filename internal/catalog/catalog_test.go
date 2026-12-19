@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/yuanying/bookshelf/internal/catalog"
-	"github.com/yuanying/bookshelf/internal/model"
 )
 
 func put(t *testing.T, root, name, data string) {
@@ -39,7 +38,7 @@ func open(t *testing.T, root string) *catalog.Index {
 
 func TestScanOnlyIndexesBookFormatsInTheirCollections(t *testing.T) {
 	root := t.TempDir()
-	for _, file := range []string{"tech/[A] Code.pdf", "tech/sample.zip", "tech/._junk.pdf", "tech/AozoraEpub3-1/tool.pdf", "refs/book.pdf", "kindle/book.pdf", "comics/vol/one.zip", "comics/__MACOSX/other.zip", "yukkuri/book/book.epub"} {
+	for _, file := range []string{"tech/[A] Code.pdf", "tech/sample.zip", "tech/ignored.epub", "comics/ignored.epub", "tech/._junk.pdf", "tech/AozoraEpub3-1/tool.pdf", "refs/book.pdf", "kindle/book.pdf", "comics/vol/one.zip", "comics/__MACOSX/other.zip", "yukkuri/book/book.epub"} {
 		put(t, root, file, "")
 	}
 	c := open(t, root)
@@ -47,14 +46,14 @@ func TestScanOnlyIndexesBookFormatsInTheirCollections(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if stats.Updated != 2 || stats.Counts[model.CollectionTech] != 1 || stats.Counts[model.CollectionComics] != 1 {
+	if stats.Updated != 0 {
 		t.Fatalf("indexed %+v", stats)
 	}
 }
 
 func TestScanKeepsIdentityAfterTouchAndRemovesMissingBooks(t *testing.T) {
 	root := t.TempDir()
-	put(t, root, "tech/[A] Code.pdf", "v1")
+	put(t, root, "kindle/[A] Code.epub", epubWithMetadata(t, ""))
 	c := open(t, root)
 	if _, err := c.Scan(t.Context()); err != nil {
 		t.Fatal(err)
@@ -69,7 +68,7 @@ func TestScanKeepsIdentityAfterTouchAndRemovesMissingBooks(t *testing.T) {
 		t.Fatalf("unchanged %+v: %v", stats, err)
 	}
 	changed := time.Unix(123456789, 0)
-	if err := os.Chtimes(filepath.Join(root, "tech/[A] Code.pdf"), changed, changed); err != nil {
+	if err := os.Chtimes(filepath.Join(root, "kindle/[A] Code.epub"), changed, changed); err != nil {
 		t.Fatal(err)
 	}
 	stats, err = c.Scan(t.Context())
@@ -77,7 +76,7 @@ func TestScanKeepsIdentityAfterTouchAndRemovesMissingBooks(t *testing.T) {
 		t.Fatalf("updated %+v: %v", stats, err)
 	}
 	item, err := c.GetItem(t.Context(), id)
-	if err != nil || item.Title != "Code" || len(item.Authors) != 1 || item.Authors[0] != "A" || item.Files[0].Path != "tech/[A] Code.pdf" {
+	if err != nil || item.Title != "Code" || len(item.Authors) != 1 || item.Authors[0] != "A" || item.Files[0].Path != "kindle/[A] Code.epub" {
 		t.Fatalf("detail %+v: %v", item, err)
 	}
 	if err := os.Remove(filepath.Join(root, item.Files[0].Path)); err != nil {
@@ -93,7 +92,7 @@ func TestScanKeepsIdentityAfterTouchAndRemovesMissingBooks(t *testing.T) {
 
 func TestDifferentContentAtSamePathDoesNotInheritReviews(t *testing.T) {
 	root := t.TempDir()
-	put(t, root, "tech/book.pdf", "first")
+	put(t, root, "kindle/book.epub", epubWithMetadata(t, "<dc:title>first</dc:title>"))
 	c := open(t, root)
 	if _, err := c.Scan(t.Context()); err != nil {
 		t.Fatal(err)
@@ -103,7 +102,7 @@ func TestDifferentContentAtSamePathDoesNotInheritReviews(t *testing.T) {
 		t.Fatalf("before: %+v %v", page, err)
 	}
 	id := page.Items[0].ID
-	put(t, root, "tech/book.pdf", "replacement")
+	put(t, root, "kindle/book.epub", epubWithMetadata(t, "<dc:title>replacement</dc:title>"))
 	if _, err := c.Scan(t.Context()); err != nil {
 		t.Fatal(err)
 	}

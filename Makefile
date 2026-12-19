@@ -9,7 +9,7 @@ VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -s -w -X main.version=$(VERSION)
 DIST_PLATFORMS ?= linux/amd64 linux/arm64 darwin/amd64 darwin/arm64
 
-.PHONY: help web fmt fmt-check vet lint test tidy build dist vuln image-check
+.PHONY: help web fmt fmt-check vet lint test tidy build demo dist vuln image-check
 
 help: ## Show available targets.
 	@awk 'BEGIN {FS = ":.*## "} /^[a-z-]+:.*## / {printf "  %-11s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -45,6 +45,14 @@ tidy: ## Tidy go.mod and go.sum.
 
 build: web ## Build bin/bookshelf with the UI embedded.
 	CGO_ENABLED=0 $(GO) build -trimpath -ldflags "$(LDFLAGS)" -o bin/bookshelf ./cmd/bookshelf
+
+DEMO_LISTEN ?= 127.0.0.1:18082
+# Set DEMO_BOOKS to a real shelf to browse it read-only. The index and the reviews stay in a temporary directory.
+DEMO_BOOKS ?=
+
+demo: web ## Serve a synthetic bookshelf without authentication for trying the Web UI.
+	BOOKSHELF_E2E=1 BOOKSHELF_E2E_LISTEN=$(DEMO_LISTEN) BOOKSHELF_E2E_BOOKS=$(DEMO_BOOKS) \
+		$(GO) test -v -count=1 -timeout 0 -run '^TestWebE2E$$' ./cmd/bookshelf
 
 dist: web ## Build local distribution archives and SHA-256 checksums.
 	mkdir -p dist

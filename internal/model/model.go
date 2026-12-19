@@ -7,10 +7,8 @@ type Collection string
 
 const (
 	CollectionKindle  Collection = "kindle"
-	CollectionTech    Collection = "tech"
 	CollectionNarou   Collection = "narou"
 	CollectionYukkuri Collection = "yukkuri"
-	CollectionComics  Collection = "comics"
 )
 
 // ItemID identifies an item across collections, independently of its file formats.
@@ -24,8 +22,6 @@ type Format string
 const (
 	FormatEPUB Format = "epub"
 	FormatMOBI Format = "mobi"
-	FormatPDF  Format = "pdf"
-	FormatZIP  Format = "zip"
 )
 
 // File is a downloadable original. Path is slash-separated and relative to the books root.

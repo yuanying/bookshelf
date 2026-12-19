@@ -1,6 +1,6 @@
 # bookshelf
 
-`~/shared/data/books` の本を検索・ダウンロードし、感想を残すための個人用本棚です。本人は Web から、家の住人は MCP から使います。本の原本には書き込みません。
+`~/shared/data/books` の小説を検索し、ブラウザで読んだり原本をダウンロードしたりして、感想を残すための個人用本棚です。本人は Web から、家の住人は MCP から使います。本の原本には書き込みません。
 
 起動時に本棚を索引し、1 時間ごとに更新します。[ADR-0006](docs/adr/0006-gate-web-access.md) に従い、`/api/` 全体で gated の署名と書き手を確認します。書き手の設定がない場合も `401` を返します。起動確認用ページと `GET /healthz` は認証なしで使えます。
 
@@ -17,6 +17,8 @@ make build
 
 [http://127.0.0.1:8080](http://127.0.0.1:8080) を開きます。`curl --fail http://127.0.0.1:8080/healthz` は `ok` を返します。別のアドレスで待ち受けるには `BOOKSHELF_LISTEN` または `-listen` を使います。両方指定した場合は `-listen` が優先されます。`./bin/bookshelf -version` でバイナリの版を表示できます。
 
+本棚を用意せずに画面を試すには `make demo` を実行します。合成の本棚を作り、認証なしで [http://127.0.0.1:18082](http://127.0.0.1:18082) に書き手 `yuanying` として出します。待ち受けるアドレスは `DEMO_LISTEN` で変えられます。`make demo DEMO_BOOKS="$HOME/shared/data/books"` は実際の本棚を読み取り専用で出します。どちらも索引と感想は一時ディレクトリに置き、終了すると消えます。
+
 `-reviews` は感想を保存する SQLite ファイルです。既定は `bookshelf-reviews.db` で、環境変数は `BOOKSHELF_REVIEWS` です。索引とは別のファイルを本棚の外の永続領域に置き、バックアップしてください。原本から感想は復元できません。
 
 ## Web の認証
@@ -25,12 +27,27 @@ make build
 
 本棚は [gated の検証手順](https://github.com/yuanying/gated/blob/3316d85068736def6747669553cd23844579d3d3/docs/backend-assertion.md) に従います。`Gated-Assertion` の `kid` に対応する Ed25519 公開鍵を `https://auth.fraction.jp/__gated/jwks.json` から取得し、5 分間保存します。未知の `kid` による再取得は 15 秒に 1 回までです。署名、`iss` が `https://auth.fraction.jp`、`aud` が `books.fraction.jp`、発行時刻と期限、`sub` の対応を確認できなければ `401` を返します。
 
+## Web の画面
+
+索引の対象は `kindle/`、`narou/`、`yukkuri/` だけです。`tech/` と `comics/` の項目は再走査で索引から外れます。原本と感想は削除しません。以前の感想は **本が見つからない感想** で読めます。設計は [ADR-0009](docs/adr/0009-read-novels-in-the-browser.md) を参照してください。
+
+- **本棚。** 読みかけの本、Kindle の小説、なろうの作品、ゆっくりの短編の順に並べます。語と種類で探し、著者、日付、評価で絞り込みます。表紙の一覧とリストを切り替えられます。
+- **読む。** Kindle と narou の EPUB、ゆっくりの短編をブラウザで縦書き・右綴じで読みます。組版には [foliate-js](https://github.com/johnfactotum/foliate-js) を使います。横書き、スクロール、文字の大きさ、行間、書体、紙の色を選べます。目次、本文の検索、しおり、感想は読む画面の横に開きます。長い目次は章名で絞れます。変換済み EPUB がない narou の作品は検索と感想だけを利用できます。
+- **短編。** 一覧から開くと、検索結果のうちゆっくりの話だけを同じ順で移動できます。直リンクでは作者が分かる場合に同じ作者の話を古い順にたどれます。
+- **引用。** 本文を選択し、**引用して感想へ** を押します。下書きがあればその末尾に、なければ保存済みの自分の感想の末尾に追記します。**保存** を押すまでサーバーの感想は変わりません。
+- **読書記録。** しおり、読書位置、読書状態、手動のコレクション、感想の下書きはこのブラウザの `localStorage` に保存します。端末間の同期はありません。版違いで保存位置を開けないときは進み具合から再開します。
+- **コレクション。** 同じ著者で書名の先頭か末尾が共通する本をシリーズにまとめます。ゆっくりの短編は作者でまとめます。
+
+読む画面は EPUB のページを同じオリジンのフレームに表示します。本に入っているスクリプトを動かさないよう、画面には `script-src 'self'` の Content-Security-Policy を付けて配信します。
+
 ## 目録の JSON API
 
 `cmd/bookshelf` のハンドラと同じ検索・詳細取得を Go から `catalog.Index.Search` と `GetItem` で呼び出せます。
 
-- `GET /api/search` は `items` と、続きがあれば `next_cursor` を返します。各項目には `id`、`collection`、`title`、`authors`、`date`、`rating`、`files` が入り、タグがあれば `tags` も返します。ファイルの `path` は本棚ルートからの相対パスです。
+- `GET /api/search` は `items` と、続きがあれば `next_cursor` を返します。各項目には `id`、`collection`、`title`、`authors`、`date`、`rating`、`files` が入り、タグがあれば `tags` も返します。ファイルの `path` は本棚ルートからの相対パスです。表紙のある EPUB には `cover` が入ります。
+- `GET /api/authors?collection=yukkuri` はその collection の著者を項目の多い順に返します。各著者は `name`、`count`、評価の合計 `rating`、最新の日付 `latest` を持ちます。`collection` は必須です。
 - `GET /api/items/{id}` は、あらすじ、タグ、目次などを含む詳細を返します。該当項目がなければ `404` です。
+- `GET /api/items/{id}/neighbors` は検索条件に合う yukkuri の話の中での位置 `position`（1 始まり）、総数 `total`、前後の話 `prev` と `next`（`id` と `title`）を返します。端では該当する側を省略します。`limit` と `cursor` は使えません。対象の話が条件に合わなければ `404` です。
 - `POST /api/scan` は差分を取り込み、collection ごとの `counts`、追加と更新の合計 `updated`、削除件数 `removed` を返します。走査中なら `409` です。
 
 検索条件はクエリパラメータで指定します。条件はすべて省略できます。
@@ -38,7 +55,7 @@ make build
 | 名前 | 意味 |
 | --- | --- |
 | `query` | 題、著者、あらすじ、タグに含まれる文字列。3 文字以上は FTS5 trigram、短い語は部分一致で検索します。 |
-| `collection` | `kindle`、`tech`、`comics`、`narou`、`yukkuri` のいずれか |
+| `collection` | `kindle`、`narou`、`yukkuri` のいずれか |
 | `author` | 著者名の完全一致 |
 | `date_from`、`date_to` | 日本時間の年月日 `YYYY-MM-DD`。両端を含みます。 |
 | `min_rating` | 評価の下限。0 でも未評価は除きます。 |
@@ -47,15 +64,18 @@ make build
 
 ## ダウンロード
 
-- `GET /api/items/{id}/download?format=epub` は原本をそのまま返します。`files` にある形式（`epub`、`mobi`、`pdf`、`zip`）を指定します。指定の形式がなければ `404` です。途中から再開するには `Range` を使います。
+- `GET /api/items/{id}/download?format=epub` は原本をそのまま返します。`files` にある形式（`epub`、`mobi`）を指定します。指定の形式がなければ `404` です。途中から再開するには `Range` を使います。
 - `GET /api/bundle.epub?collection=yukkuri&sort=rating&limit=100` は評価上位 100 件の SS を一冊の縦書き EPUB にまとめます。`collection=yukkuri` は必須です。語、著者、日付、最低評価、並び順は目録と同じです。
 - `limit` の代わりに `rank_from=101&rank_to=200` を指定すると、絞り込み後の 101 位から 200 位までを含めます。`cursor` は使えません。件数も順位も省略すると全件を対象にします。
+
+- `GET /api/items/{id}/story.epub` は yukkuri の SS 一話を同じ形式の縦書き EPUB にします。読む画面が使います。yukkuri 以外の項目は `404` です。
+- `GET /api/items/{id}/cover` は EPUB の表紙画像を返します。OPF の `properties="cover-image"` か `<meta name="cover">` が指す画像です。表紙のない項目は `404` です。`w=160`、`320`、`640` を付けると、指定幅を超える JPEG、PNG、GIF は縮めた JPEG で返します。小さい画像や SVG、WebP は元のままです。それ以外の幅は `400` です。縮めた画像はメモリに保持します。応答には EPUB の更新時刻、サイズ、指定幅から作った `ETag` と `Cache-Control: private, max-age=86400` が付きます。
 
 一冊の上限は 500 件です。501 件以上を指定した場合や、全件取得で 500 件を超える場合は `400`、該当なしは `404` を返します。手元に本文のない SS は章に「本文未取得」と表示します。
 
 ## 本文の JSON API
 
-- `GET /api/items/{id}/text` は EPUB、narou、yukkuri の本文を返します。PDF とコミック ZIP は `422` です。原本や本文が見つからない場合は `404` です。
+- `GET /api/items/{id}/text` は EPUB、narou、yukkuri の本文を返します。原本や本文が見つからない場合は `404` です。
 - `GET /api/text?collection=yukkuri&sort=rating&limit=10` は評価上位 10 件の SS を順につなぎます。検索条件は目録と同じですが、対象は yukkuri のみです。`limit` は 1〜500 件です。省略時は全件を対象とし、500 件を超える場合は `400` を返します。
 
 どちらも `text` に UTF-8 の平文を最大 1 MiB 返します。続きがあれば `next_cursor` が入ります。同じ URL に `cursor` として渡し、各ページの `text` を改行を足さずにつないでください。本文や検索結果が変わってカーソルが無効になった場合は `400` です。先頭から取り直してください。
@@ -64,6 +84,8 @@ make build
 
 - `GET /api/items/{id}/reviews` はその項目への全員の感想を返します。
 - `GET /api/writers/{writer}/reviews` はその書き手の感想を返します。
+- `GET /api/reviews/missing` は索引から消えた項目の感想を返します。
+- `GET /api/reviews` は全員の感想を新しい順に 50 件まで返します。
 - `PUT /api/items/{id}/review` に `{"body":"読んだ感想"}` を送ると、自分の感想を追加または上書きし、保存した感想を返します。本文は UTF-8 で 65,536 バイトまでです。空白だけの本文や書き手などの余分なフィールドは `400`、索引にない項目は `404` です。
 - `DELETE /api/items/{id}/review` は自分の感想だけを削除して `204` を返します。元の本がなくても削除できます。
 
@@ -88,5 +110,6 @@ gated が中継の Bearer トークンを TokenReview で確認します。本�
 ## 開発とリリース
 
 - `make help` で開発コマンドを表示します。`make test lint` で Go のテストと静的検査、TypeScript の型チェックを実行します。
+- `make web` の後に `npm --prefix web/_ui run test:e2e` で Chromium の操作テストを実行します。初回は `web/_ui` で `npx playwright install chromium` を実行してください。
 - `vX.Y.Z` タグで GitHub Release と `ghcr.io/yuanying/bookshelf` の Linux amd64 イメージを発行します。イメージのタグは `X.Y.Z`、`X.Y`、`latest` です。初回リリース後、週次ワークフローは Renovate だけによるリリース対象の変更をパッチ版として発行します。
 - 設計の理由は [ADR](docs/adr/) を参照してください。

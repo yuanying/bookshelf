@@ -42,11 +42,11 @@ func asAlice(next http.Handler) http.Handler {
 
 func TestMissingReviewsIncludeOtherWritersButNotBooksStillOnShelf(t *testing.T) {
 	root, dir := t.TempDir(), t.TempDir()
-	if err := os.Mkdir(filepath.Join(root, "tech"), 0700); err != nil {
+	if err := os.Mkdir(filepath.Join(root, "kindle"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"old.pdf", "new.pdf"} {
-		if err := os.WriteFile(filepath.Join(root, "tech", name), []byte(name), 0600); err != nil {
+	for _, name := range []string{"old", "new"} {
+		if err := os.WriteFile(filepath.Join(root, "kindle", name+".epub"), fixtureEPUB(t, fixtureBook{title: name}), 0600); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -67,7 +67,7 @@ func TestMissingReviewsIncludeOtherWritersButNotBooksStillOnShelf(t *testing.T) 
 			t.Fatal(err)
 		}
 	}
-	if err := os.Remove(filepath.Join(root, "tech", "old.pdf")); err != nil {
+	if err := os.Remove(filepath.Join(root, "kindle", "old.epub")); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := idx.Scan(t.Context()); err != nil {
@@ -85,10 +85,10 @@ func TestMissingReviewsIncludeOtherWritersButNotBooksStillOnShelf(t *testing.T) 
 
 func TestMyReviewIsVisibleByItemAndWriterUntilDeleted(t *testing.T) {
 	root, dir := t.TempDir(), t.TempDir()
-	if err := os.Mkdir(filepath.Join(root, "tech"), 0700); err != nil {
+	if err := os.Mkdir(filepath.Join(root, "kindle"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(root, "tech", "example.pdf"), nil, 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(root, "kindle", "example.epub"), fixtureEPUB(t, fixtureBook{title: "example"}), 0600); err != nil {
 		t.Fatal(err)
 	}
 	idx, store, err := openStores(root, filepath.Join(dir, "index.db"), filepath.Join(dir, "reviews.db"))

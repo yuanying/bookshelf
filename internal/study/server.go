@@ -16,7 +16,7 @@ import (
 
 func NewHandler(idx *catalog.Index, store *reviews.Store) http.Handler {
 	s := mcp.NewServer(&mcp.Implementation{Name: "bookshelf", Version: "1"}, nil)
-	addTool(s, "search", "題・著者・あらすじ・タグを query で検索する。collection は kindle、tech、comics、narou、yukkuri。author は完全一致、date_from と date_to は日本時間の YYYY-MM-DD、min_rating は good 数の下限。sort は relevance、date、rating。limit は既定 20 件、最大 100 件。続きは同じ条件の cursor に next_cursor を渡す。files の path は /books からの相対パス。", idx.Search)
+	addTool(s, "search", "題・著者・あらすじ・タグを query で検索する。collection は kindle、narou、yukkuri。author は完全一致、date_from と date_to は日本時間の YYYY-MM-DD、min_rating は good 数の下限。sort は relevance、date、rating。limit は既定 20 件、最大 100 件。続きは同じ条件の cursor に next_cursor を渡す。files の path は /books からの相対パス。", idx.Search)
 	addTool(s, "get_item", "search の id から本の詳細、あらすじ、目次、原本の情報を取得する。", func(ctx context.Context, in itemInput) (model.Item, error) {
 		return idx.GetItem(ctx, in.ID)
 	})
