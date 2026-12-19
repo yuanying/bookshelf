@@ -136,6 +136,31 @@ test("本に入っているスクリプトは読む画面で動かない", async
   expect(await page.evaluate(() => document.documentElement.dataset.bookScript)).toBeUndefined();
 });
 
+test("本文の索引にある anko 番号だけをたどり、戻ると元の話を読める", async ({ page }) => {
+  await page.goto("/?read=yukkuri:4100");
+  const frame = await bookFrame(page);
+  const session = await page.context().newCDPSession(page);
+  await expect.poll(async () => {
+    const { nodes } = await session.send("Accessibility.getFullAXTree");
+    return nodes.filter(n => n.role?.value === "link" && n.name?.value.startsWith("anko")).map(n => n.name?.value);
+  }).toEqual(["anko4107"]);
+
+  const point = await frame.evaluate(() => {
+    const node = Array.from(document.querySelector("body > div")!.childNodes).find(n => n.nodeValue?.includes("anko4107"))!;
+    const range = document.createRange();
+    const start = node.nodeValue!.indexOf("anko4107");
+    range.setStart(node, start);
+    range.setEnd(node, start + "anko4107".length);
+    const rect = range.getClientRects()[0];
+    const box = window.frameElement!.getBoundingClientRect();
+    return { x: box.left + rect.left + rect.width / 2, y: box.top + rect.top + rect.height / 2 };
+  });
+  await page.mouse.click(point.x, point.y);
+  await expect(page.getByRole("banner")).toContainText("潮だまりの地図");
+  await page.getByRole("button", { name: "戻る" }).click();
+  await expect(page.getByRole("banner")).toContainText("朝焼けの丘");
+});
+
 test("ゆっくりの話を読みながらその話の感想を書き、一覧の次の話へ進める", async ({ page }) => {
   await page.goto("/?collection=yukkuri&sort=rating");
   await page.getByRole("link", { name: /封を切らない手紙/ }).click();

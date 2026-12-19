@@ -500,6 +500,9 @@ func writeFixture(t *testing.T, root string) []fixtureStory {
 			continue // Listed on the site but never downloaded.
 		}
 		body := strings.Join(fixtureProse(4000+i, 22+(i*13)%40), "<br />\n") + "<br />\n<br />\nおしまい<br />\n"
+		if i == 0 {
+			body = "前のお話はanko4107、番外編はanko41070です。<br />" + body
+		}
 		write(dir+"index.txt", []byte(base64.StdEncoding.EncodeToString([]byte(body))))
 		if i == 0 {
 			write(dir+"index.yaml", []byte(":images: [hill.png]\n"))

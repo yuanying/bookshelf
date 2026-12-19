@@ -75,6 +75,7 @@ export type Place = {
 export type Gesture = "left" | "right" | "center" | "next" | "prev";
 
 export type Handlers = {
+  load?(view: View, doc: Document): void;
   place(place: Place): void;
   gesture(gesture: Gesture): void;
   key(event: KeyboardEvent): void;
@@ -142,6 +143,7 @@ export async function openView(stage: HTMLElement, file: Blob, prefs: ReaderPref
   });
   view.addEventListener("load", event => {
     const { doc } = (event as CustomEvent<{ doc: Document }>).detail;
+    handlers.load?.(view, doc);
     const frame = doc.defaultView?.frameElement;
     doc.addEventListener("keydown", handlers.key);
     doc.addEventListener("click", event => {
