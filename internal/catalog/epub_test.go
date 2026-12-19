@@ -23,17 +23,25 @@ func sampleEPUB(t *testing.T) string {
 
 func epubWithMetadata(t *testing.T, metadata string) string {
 	t.Helper()
+	return epubArchive(t, metadata, `<html xmlns:epub="urn:epub"><nav epub:type="landmarks"><a href="pkg/front.xhtml">扉</a></nav>
+<nav epub:type="toc"><a href="pkg/a.xhtml">後</a><a href="pkg/b.xhtml#p">先</a><a href="pkg/b.xhtml#q">続き</a></nav></html>`)
+}
+
+func epubArchive(t *testing.T, metadata, nav string) string {
+	t.Helper()
 	var book bytes.Buffer
 	z := zip.NewWriter(&book)
 	for name, content := range map[string]string{
 		"META-INF/container.xml": `<container><rootfiles><rootfile full-path="OPS/pkg/content.opf"/></rootfiles></container>`,
 		"OPS/pkg/content.opf": `<package xmlns:dc="urn:dc"><metadata>` + metadata + `</metadata>
  <manifest><item id="cover" href="../front.jpg" properties="cover-image"/>
- <item id="a" href="a.xhtml"/><item id="b" href="b.xhtml"/>
- <item id="nav" properties="nav" href="../nav.xhtml"/></manifest>
- <spine><itemref idref="b"/><itemref idref="a"/></spine></package>`,
+ <item id="front" href="front.xhtml"/><item id="a" href="a.xhtml"/><item id="b" href="b.xhtml"/>
+ <item id="nav" properties="nav" href="../nav.xhtml"/><item id="ncx" href="../toc.ncx"/></manifest>
+ <spine toc="ncx"><itemref idref="front"/><itemref idref="b"/><itemref idref="a"/></spine></package>`,
 		"OPS/front.jpg": "cover",
-		"OPS/nav.xhtml": `<html xmlns:epub="urn:epub"><nav epub:type="toc"><a href="pkg/a.xhtml">後</a><a href="pkg/b.xhtml#p">先</a></nav></html>`,
+		"OPS/nav.xhtml": nav,
+		"OPS/toc.ncx": `<ncx><navMap><navPoint><navLabel><text>本編</text></navLabel><content src="pkg/b.xhtml#start"/></navPoint></navMap>
+<pageList><pageTarget><navLabel><text>1</text></navLabel><content src="pkg/a.xhtml"/></pageTarget></pageList></ncx>`,
 	} {
 		w, err := z.Create(name)
 		if err != nil {
@@ -147,7 +155,20 @@ func TestMovedAndRenamedKindleBookRetainsIDAfterRebuild(t *testing.T) {
 	}
 }
 
-func TestNestedEPUBUsesOPFAndSpineRatherThanFileOrder(t *testing.T) {
+func TestMissingNavUsesOnlyNCXNavPoints(t *testing.T) {
+	root := t.TempDir()
+	put(t, root, "kindle/one.epub", epubArchive(t, "<identifier>urn:asin:B000000000</identifier>", ""))
+	c := open(t, root)
+	if _, err := c.Scan(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	item, err := c.GetItem(t.Context(), "kindle:asin:B000000000")
+	if err != nil || !slices.Equal(item.Parts, []model.Part{{ID: "OPS/pkg/b.xhtml#start", Title: "本編"}}) {
+		t.Fatalf("NCX: %+v %v", item.Parts, err)
+	}
+}
+
+func TestNestedEPUBUsesOPFAndNavRatherThanSpineOrder(t *testing.T) {
 	root := t.TempDir()
 	put(t, root, "kindle/x/one.epub", sampleEPUB(t))
 	put(t, root, "kindle/x/one.mobi", "")
@@ -162,7 +183,7 @@ func TestNestedEPUBUsesOPFAndSpineRatherThanFileOrder(t *testing.T) {
 	item, err := c.GetItem(t.Context(), page.Items[0].ID)
 	if err != nil || item.Title != "架空の旅" || !slices.Equal(item.Authors, []string{"山の人", "空の人"}) ||
 		item.Publisher != "雲社" || item.Date == nil || item.Date.Day() != 3 || !slices.Contains(item.Identifiers, "urn:asin:B000000000") ||
-		item.Cover != "OPS/front.jpg" || !slices.Equal(item.Parts, []model.Part{{ID: "OPS/pkg/b.xhtml", Title: "先"}, {ID: "OPS/pkg/a.xhtml", Title: "後"}}) ||
+		item.Cover != "OPS/front.jpg" || !slices.Equal(item.Parts, []model.Part{{ID: "OPS/pkg/a.xhtml", Title: "後"}, {ID: "OPS/pkg/b.xhtml#p", Title: "先"}, {ID: "OPS/pkg/b.xhtml#q", Title: "続き"}}) ||
 		len(item.Files) != 2 || item.Files[1].Format != model.FormatMOBI {
 		t.Fatalf("EPUB detail: %+v %v", item, err)
 	}

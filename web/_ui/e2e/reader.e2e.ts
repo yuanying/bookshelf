@@ -41,6 +41,17 @@ test("版違いで章が見つからないときは進み具合から再開す�
   expect(Math.abs(await position(page) - left)).toBeLessThan(25);
 });
 
+for (const [id, title] of [["kindle:asin:B0FIXTURE1", "測候所の冬"], ["narou:カクヨム:123", "返事"]]) {
+  test(`詳細の目次から「${title}」の本文を開く`, async ({ page }) => {
+    await page.goto("/?item=" + encodeURIComponent(id));
+    await page.locator("summary").filter({ hasText: "目次" }).click();
+    await page.getByRole("link", { name: new RegExp(title) }).click();
+    const frame = await bookFrame(page);
+    await expect(frame.locator("body")).toContainText(title);
+    await expect(page).toHaveURL("/?read=" + encodeURIComponent(id));
+  });
+}
+
 test("目次を章名で絞り込んで後半の話を開く", async ({ page }) => {
   await page.goto("/?read=narou:カクヨム:123");
   await bookFrame(page);
