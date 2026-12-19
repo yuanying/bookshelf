@@ -1,6 +1,7 @@
 import { useEffect, useState } from "preact/hooks";
 import * as v from "valibot";
 import { collections, type Hit } from "./api";
+import { rule, type Rule } from "./rules";
 
 const locator = v.object({ cfi: v.string(), fraction: v.number(), label: v.string() });
 export type Locator = v.InferOutput<typeof locator>;
@@ -74,6 +75,22 @@ function stored<T>(key: string, schema: v.GenericSchema<unknown, T>, fallback: T
 }
 
 const shelves = stored<Shelf[]>("bookshelf.shelves.v1", v.array(shelf), []);
+const rules = stored<Rule[]>("bookshelf.rules.v1", v.array(rule), []);
+export const useRules = rules.use;
+
+export function saveRule(fields: Omit<Rule, "id">, id: string = newID()) {
+  const next = { ...fields, id };
+  const list = rules.get();
+  rules.set(list.some(item => item.id === id)
+    ? list.map(item => item.id === id ? next : item)
+    : [...list, next]);
+  return id;
+}
+
+export function deleteRule(id: string) {
+  rules.set(rules.get().filter(item => item.id !== id));
+}
+
 const prefix = "bookshelf.reading.";
 const readings: Record<string, Reading> = Object.create(null);
 

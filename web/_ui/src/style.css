@@ -121,6 +121,8 @@ label { font-size: .84rem; color: var(--muted); }
 .more-filters summary, .bundle summary, .contents summary { color: var(--muted); font-size: .86rem; width: fit-content; }
 .filter-grid { display: flex; flex-wrap: wrap; align-items: end; gap: .6rem .8rem; padding-top: .6rem; }
 .filter-grid label { display: grid; gap: .15rem; }
+.rule-form { margin-bottom: 1.8rem; }
+.rule-form label { flex: 1 1 13rem; min-width: 0; }
 .result-head { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: .6rem 1rem; }
 .result-count { margin-block: .4rem .9rem; }
 .inline { display: inline-flex; align-items: center; gap: .4rem; }
