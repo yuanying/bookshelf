@@ -112,6 +112,7 @@ func newHandler(idx *catalog.Index, store *reviews.Store, protect protection) ht
 		registerCatalog(api, idx)
 		registerText(api, idx)
 		registerDownloads(api, idx)
+		registerReading(api, idx)
 		registerReviews(api, store)
 		mux.Handle("/api/", protect.web(api))
 	}

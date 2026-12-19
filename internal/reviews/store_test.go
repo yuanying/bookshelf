@@ -121,3 +121,22 @@ func TestRejectInvalidReviewWrites(t *testing.T) {
 		}
 	}
 }
+
+func TestRecentListsEveryWritersNewestReviewsUpToTheLimit(t *testing.T) {
+	root := t.TempDir()
+	idx, id := library(t, root)
+	s, err := reviews.Open(root, filepath.Join(t.TempDir(), "reviews.db"), idx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	for _, writer := range []model.WriterID{"alice", "bob", "carol"} {
+		if _, err := s.Put(reviews.WithWriter(t.Context(), writer), id, string(writer)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := s.Recent(reviews.WithWriter(t.Context(), "alice"), 2)
+	if err != nil || len(got) != 2 || got[0].WriterID != "carol" || got[1].WriterID != "bob" {
+		t.Fatalf("recent: %+v %v", got, err)
+	}
+}

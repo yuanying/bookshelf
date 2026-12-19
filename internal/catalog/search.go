@@ -39,6 +39,7 @@ type Hit struct {
 	Rating     *int             `json:"rating"`
 	Tags       []string         `json:"tags,omitempty"`
 	Files      []model.File     `json:"files"`
+	Cover      string           `json:"cover,omitempty"` // Path within the EPUB; empty when the item has no cover.
 }
 
 var ErrInvalidSearch = errors.New("invalid search")
@@ -175,4 +176,40 @@ func (idx *Index) search(ctx context.Context, p SearchParams, maxLimit int) (Pag
 		page.Items = append(page.Items, hit)
 	}
 	return page, rows.Err()
+}
+
+// Author summarizes the items credited to one author within a collection.
+type Author struct {
+	Name   string     `json:"name"`
+	Count  int        `json:"count"`
+	Rating *int       `json:"rating"` // Sum of the items' ratings; nil when none is rated.
+	Latest *time.Time `json:"latest"`
+}
+
+// Authors lists the authors of a collection, those with the most items first.
+func (idx *Index) Authors(ctx context.Context, collection model.Collection) ([]Author, error) {
+	switch collection {
+	case model.CollectionKindle, model.CollectionTech, model.CollectionComics, model.CollectionNarou, model.CollectionYukkuri:
+	default:
+		return nil, ErrInvalidSearch
+	}
+	rows, err := idx.db.QueryContext(ctx, `SELECT value, COUNT(*), SUM(rating), MAX(published)
+ FROM items, json_each(items.doc,'$.authors') WHERE collection=? AND value IS NOT NULL GROUP BY value ORDER BY COUNT(*) DESC, value`, collection)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	authors := []Author{}
+	for rows.Next() {
+		var author Author
+		var latest *int64
+		if err := rows.Scan(&author.Name, &author.Count, &author.Rating, &latest); err != nil {
+			return nil, err
+		}
+		if latest != nil {
+			author.Latest = new(time.Unix(*latest, 0).In(japan))
+		}
+		authors = append(authors, author)
+	}
+	return authors, rows.Err()
 }

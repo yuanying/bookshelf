@@ -105,6 +105,12 @@ func (s *Store) ByWriter(ctx context.Context, writer model.WriterID) ([]Entry, e
 	return s.list(ctx, "writer_id=?", string(writer))
 }
 
+// Recent returns the newest reviews by every writer.
+func (s *Store) Recent(ctx context.Context, limit int) ([]Entry, error) {
+	entries, err := s.list(ctx, "writer_id<>?", "")
+	return entries[:min(limit, len(entries))], err
+}
+
 func (s *Store) Missing(ctx context.Context) ([]Entry, error) {
 	entries, err := s.list(ctx, "writer_id<>?", "")
 	if err != nil {

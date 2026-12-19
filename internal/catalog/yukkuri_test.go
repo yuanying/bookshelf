@@ -92,3 +92,22 @@ func TestSearchCombinesAuthorDateAndRatingAndPaginatesTies(t *testing.T) {
 		t.Fatalf("second: %+v %v", page, err)
 	}
 }
+
+func TestAuthorsOfACollectionAreCountedWithTheirRatingsAndNewestDate(t *testing.T) {
+	root := t.TempDir()
+	put(t, root, "yukkuri/db/raw/001.html", "<table>"+
+		row(1, 5, "23/01/02 00:00:00", "青井(2)")+row(2, 7, "23/03/04 00:00:00", "青井(2)")+
+		row(3, 1, "23/02/03 00:00:00", "白石(1)")+row(4, 9, "23/05/06 00:00:00", "")+"</table>")
+	c := open(t, root)
+	if _, err := c.Scan(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	authors, err := c.Authors(t.Context(), model.CollectionYukkuri)
+	if err != nil || len(authors) != 2 {
+		t.Fatalf("authors = %+v, %v", authors, err)
+	}
+	first := authors[0]
+	if first.Name != "青井" || first.Count != 2 || *first.Rating != 12 || first.Latest.Format("2006-01-02") != "2023-03-04" || authors[1].Name != "白石" {
+		t.Fatalf("authors = %+v", authors)
+	}
+}
