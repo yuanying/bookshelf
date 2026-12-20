@@ -16,6 +16,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/yuanying/bookshelf/internal/testanko"
 )
 
 // The synthetic shelf mirrors the shapes of the real one: vertical right-to-left

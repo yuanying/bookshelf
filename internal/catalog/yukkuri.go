@@ -1,63 +1,165 @@
 package catalog
 
 import (
-	"bytes"
 	"cmp"
+	"context"
+	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
+	"net/url"
+	"os"
 	"path"
-	"regexp"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/yuanying/bookshelf/internal/model"
-	"golang.org/x/net/html"
 	"golang.org/x/sync/errgroup"
 )
 
-func (s *scan) yukkuri() error {
-	const raw = "yukkuri/db/raw"
-	pages, err := fs.ReadDir(s.fs, raw)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil
-	}
+func (s *scan) yukkuri(dir string) error {
+	entries, err := s.readAnko(dir)
 	if err != nil {
 		return err
 	}
-	seen := make(map[model.ItemID]bool)
-	for _, page := range pages {
-		if ignored(page.Name()) || !page.Type().IsRegular() || path.Ext(page.Name()) != ".html" {
-			continue
-		}
-		entries, err := listing(s, path.Join(raw, page.Name()), parseStories)
-		if err != nil {
-			return err
-		}
-		summaries, err := s.summaries(entries)
-		if err != nil {
-			return err
-		}
-		for i, entry := range entries {
-			if seen[entry.ID] {
-				continue
+	summaries, err := s.summaries(entries)
+	if err != nil {
+		return err
+	}
+	for i, entry := range entries {
+		summary := summaries[i]
+		if err := s.add(entry, summary.stamp, func(item *model.Item) error {
+			if summary.name == "" {
+				return nil
 			}
-			seen[entry.ID] = true
-			summary := summaries[i]
-			if err := s.add(entry, summary.stamp, func(item *model.Item) error {
-				if summary.name == "" {
-					return nil
-				}
-				data, err := fs.ReadFile(s.fs, summary.name)
-				item.Synopsis = strings.TrimSpace(string(data))
-				return err
-			}); err != nil {
-				return err
-			}
+			data, err := fs.ReadFile(s.fs, summary.name)
+			item.Synopsis = strings.TrimSpace(string(data))
+			return err
+		}); err != nil {
+			return err
 		}
 	}
 	return nil
+}
+
+func (s *scan) readAnko(dir string) ([]model.Item, error) {
+	source, err := s.fs.Open("yukkuri/db/anko.db")
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = source.Close() }()
+	local, err := os.CreateTemp(dir, "anko-*.db")
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = os.Remove(local.Name()) }()
+	_, err = io.Copy(local, source)
+	if closeErr := local.Close(); err != nil || closeErr != nil {
+		return nil, errors.Join(err, closeErr)
+	}
+	filename, err := filepath.Abs(local.Name())
+	if err != nil {
+		return nil, err
+	}
+	u := url.URL{Scheme: "file", Path: filepath.ToSlash(filename), RawQuery: "mode=ro&immutable=1"}
+	db, err := sql.Open("sqlite", u.String())
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = db.Close() }()
+	var check string
+	if err := db.QueryRowContext(s.ctx, "PRAGMA quick_check").Scan(&check); err != nil {
+		return nil, err
+	}
+	if check != "ok" {
+		return nil, errors.New(check)
+	}
+	if err := s.copyAttachments(db); err != nil {
+		return nil, err
+	}
+	rows, err := db.QueryContext(s.ctx, `SELECT w.no,w.title,coalesce(a.name,''),w.good,w.size,w.posted_at,w.genres,w.sub
+ FROM works w LEFT JOIN authors a ON a.id=w.author_id`)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var entries []model.Item
+	for rows.Next() {
+		var no uint32
+		var author, date, genres string
+		var rating int
+		var item model.Item
+		if err := rows.Scan(&no, &item.Title, &author, &rating, &item.Size, &date, &genres, &item.Subtitle); err != nil {
+			return nil, err
+		}
+		posted, err := time.ParseInLocation(time.DateTime, date, japan)
+		if err != nil {
+			return nil, err
+		}
+		item.ID = model.ItemID(fmt.Sprintf("yukkuri:%d", no))
+		item.Collection = model.CollectionYukkuri
+		item.Title = cmp.Or(item.Title, fmt.Sprintf("anko%d", no))
+		item.Date = &posted
+		item.Rating = &rating
+		if author != "" {
+			item.Authors = []string{author}
+		}
+		if err := json.Unmarshal([]byte(genres), &item.Tags); err != nil {
+			return nil, err
+		}
+		if item.Subtitle != "" {
+			item.Tags = append(item.Tags, item.Subtitle)
+		}
+		entries = append(entries, item)
+	}
+	return entries, rows.Err()
+}
+
+func (s *scan) copyAttachments(db *sql.DB) error {
+	if _, err := s.tx.ExecContext(s.ctx, "DELETE FROM story_attachments"); err != nil {
+		return err
+	}
+	var exists bool
+	if err := db.QueryRowContext(s.ctx, "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='attachments')").Scan(&exists); err != nil || !exists {
+		return err
+	}
+	rows, err := db.QueryContext(s.ctx, "SELECT no,name FROM attachments")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var no uint32
+		var name string
+		if err := rows.Scan(&no, &name); err != nil {
+			return err
+		}
+		if _, err := s.tx.ExecContext(s.ctx, "INSERT INTO story_attachments(id,name) VALUES(?,?)", fmt.Sprintf("yukkuri:%d", no), name); err != nil {
+			return err
+		}
+	}
+	return rows.Err()
+}
+
+func (idx *Index) StoryAttachments(ctx context.Context, id model.ItemID) ([]string, error) {
+	rows, err := idx.db.QueryContext(ctx, "SELECT name FROM story_attachments WHERE id=? ORDER BY name", id)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var names []string
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return nil, err
+		}
+		names = append(names, name)
+	}
+	return names, rows.Err()
 }
 
 // StoryDir returns the bookshelf-relative directory for a yukkuri item.
@@ -72,7 +174,6 @@ func StoryDir(id model.ItemID) (string, error) {
 
 type summaryFile struct{ name, stamp string }
 
-// Overlap NFS lookups within one listing page. Only the scan owner writes SQLite.
 func (s *scan) summaries(entries []model.Item) ([]summaryFile, error) {
 	files := make([]summaryFile, len(entries))
 	var group errgroup.Group
@@ -99,93 +200,4 @@ func (s *scan) summaries(entries []model.Item) ([]summaryFile, error) {
 		})
 	}
 	return files, group.Wait()
-}
-
-var authorCount = regexp.MustCompile(`\([0-9]+\)$`)
-
-func parseStories(data []byte) ([]model.Item, error) {
-	doc, err := html.Parse(bytes.NewReader(data))
-	if err != nil {
-		return nil, err
-	}
-	var entries []model.Item
-	for row := range doc.Descendants() {
-		if row.Type != html.ElementNode || row.Data != "tr" {
-			continue
-		}
-		var cells []*html.Node
-		for child := range row.ChildNodes() {
-			if child.Type == html.ElementNode && child.Data == "td" {
-				cells = append(cells, child)
-			}
-		}
-		if len(cells) == 0 || !hasBadge(cells[0]) {
-			continue
-		}
-		if len(cells) < 14 {
-			return nil, errors.New("incomplete yukkuri row")
-		}
-		number := strings.TrimPrefix(nodeText(cells[1]), "anko")
-		if _, err := strconv.ParseUint(number, 10, 32); err != nil {
-			return nil, err
-		}
-		rating, err := strconv.Atoi(nodeText(cells[7]))
-		if err != nil {
-			return nil, err
-		}
-		posted, err := time.ParseInLocation("06/01/02 15:04:05", nodeText(cells[13]), japan)
-		if err != nil {
-			return nil, err
-		}
-		entry := model.Item{
-			ID: model.ItemID("yukkuri:" + number), Collection: model.CollectionYukkuri,
-			Title: cmp.Or(anchorText(cells[2]), "anko"+number), Subtitle: nodeText(cells[4]), Rating: &rating,
-			Size: nodeText(cells[12]), Date: &posted,
-		}
-		if author := strings.TrimSpace(authorCount.ReplaceAllString(anchorText(cells[6]), "")); author != "" {
-			entry.Authors = []string{author}
-		}
-		for genre := range cells[3].Descendants() {
-			if genre.Type == html.ElementNode && genre.Data == "span" {
-				entry.Tags = append(entry.Tags, nodeText(genre))
-			}
-		}
-		if entry.Subtitle != "" {
-			entry.Tags = append(entry.Tags, entry.Subtitle)
-		}
-		entries = append(entries, entry)
-	}
-	return entries, nil
-}
-
-func hasBadge(cell *html.Node) bool {
-	for node := range cell.Descendants() {
-		if node.Type == html.ElementNode && node.Data == "img" {
-			for _, attr := range node.Attr {
-				if attr.Key == "src" && strings.Contains(attr.Val, "icoBadge") {
-					return true
-				}
-			}
-		}
-	}
-	return false
-}
-
-func anchorText(cell *html.Node) string {
-	for node := range cell.Descendants() {
-		if node.Type == html.ElementNode && node.Data == "a" {
-			return nodeText(node)
-		}
-	}
-	return ""
-}
-
-func nodeText(node *html.Node) string {
-	var b strings.Builder
-	for child := range node.Descendants() {
-		if child.Type == html.TextNode {
-			b.WriteString(child.Data)
-		}
-	}
-	return strings.TrimSpace(b.String())
 }

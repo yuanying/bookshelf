@@ -2,6 +2,7 @@ package epub
 
 import (
 	"archive/zip"
+	"context"
 	"encoding/xml"
 	"errors"
 	"fmt"
@@ -16,11 +17,11 @@ import (
 	"golang.org/x/net/html"
 )
 
-func (b *book) chapter(books fs.FS, id string, hit catalog.Hit) error {
+func (b *book) chapter(ctx context.Context, idx *catalog.Index, id string, hit catalog.Hit) error {
 	var body strings.Builder
 	fmt.Fprintf(&body, `<h1>%s</h1><p class="meta">作者: %s　日時: %s　good: %d　ジャンル: %s</p>`,
 		escape(hit.Title), escape(strings.Join(hit.Authors, "、")), hit.Date.Format(time.DateTime), *hit.Rating, escape(strings.Join(hit.Tags, "、")))
-	story, err := text.ReadStory(books, hit.ID)
+	story, err := text.ReadStory(ctx, idx, hit.ID)
 	if errors.Is(err, fs.ErrNotExist) {
 		body.WriteString("<p>本文未取得</p>")
 	} else if err != nil {
@@ -31,7 +32,7 @@ func (b *book) chapter(books fs.FS, id string, hit catalog.Hit) error {
 		}
 		for i, name := range story.Images {
 			key := fmt.Sprintf("%s-img%d", id, i+1)
-			src, err := b.image(books, key, path.Join(story.Dir, name))
+			src, err := b.image(idx.FS(), key, path.Join(story.Dir, name))
 			if errors.Is(err, fs.ErrNotExist) {
 				body.WriteString("<p>画像未取得</p>")
 				continue

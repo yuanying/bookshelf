@@ -3,10 +3,11 @@ package testanko
 import (
 	"database/sql"
 	"encoding/json"
-	_ "modernc.org/sqlite"
 	"os"
 	"path/filepath"
 	"testing"
+
+	_ "modernc.org/sqlite"
 )
 
 const Path = "yukkuri/db/anko.db"

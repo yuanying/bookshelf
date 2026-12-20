@@ -1,7 +1,6 @@
 package catalog_test
 
 import (
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -146,13 +145,12 @@ func TestUnreadableAnkoKeepsPreviousStoriesUntilRecovery(t *testing.T) {
 	if _, err := idx.GetItem(t.Context(), "yukkuri:1"); err != nil {
 		t.Fatal(err)
 	}
-	data, err := json.Marshal(stats)
-	if err != nil || !strings.Contains(string(data), "anko.db") {
-		t.Fatalf("missing reason: %s %v", data, err)
+	if !strings.Contains(stats.YukkuriError, "anko.db") || idx.YukkuriError() != stats.YukkuriError {
+		t.Fatalf("missing reason: %+v", stats)
 	}
 	put(t, root, testanko.Path, testanko.DB(t))
 	stats, err = idx.Scan(t.Context())
-	if err != nil || stats.Removed != 1 {
+	if err != nil || stats.Removed != 1 || idx.YukkuriError() != "" {
 		t.Fatalf("recovery: %+v %v", stats, err)
 	}
 }

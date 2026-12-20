@@ -9,10 +9,12 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/yuanying/bookshelf/internal/model"
 	"github.com/yuanying/bookshelf/internal/storage"
@@ -22,10 +24,17 @@ type Index struct {
 	root     *os.Root
 	db       *sql.DB
 	scanning sync.Mutex
+	dir      string
+	warning  atomic.Pointer[string]
 }
 
 const schema = `
 PRAGMA journal_mode=WAL;
+CREATE TABLE IF NOT EXISTS story_attachments(
+ id TEXT NOT NULL,
+ name TEXT NOT NULL,
+ PRIMARY KEY(id,name)
+);
 CREATE TABLE IF NOT EXISTS listings(
  path TEXT PRIMARY KEY,
  mtime INTEGER NOT NULL,
@@ -56,7 +65,7 @@ func Open(books, filename string) (*Index, error) {
 		_ = root.Close()
 		return nil, err
 	}
-	return &Index{root: root, db: db}, nil
+	return &Index{root: root, db: db, dir: filepath.Dir(filename)}, nil
 }
 
 // FS exposes the read-only bookshelf, confined to the catalog root.
@@ -100,10 +109,18 @@ func (idx *Index) ExistingItems(ctx context.Context, ids []model.ItemID) (map[mo
 	return found, rows.Err()
 }
 
+func (idx *Index) YukkuriError() string {
+	if msg := idx.warning.Load(); msg != nil {
+		return *msg
+	}
+	return ""
+}
+
 type Stats struct {
-	Counts  map[model.Collection]int `json:"counts"`
-	Updated int                      `json:"updated"`
-	Removed int                      `json:"removed"`
+	YukkuriError string                   `json:"yukkuri_error,omitempty"`
+	Counts       map[model.Collection]int `json:"counts"`
+	Updated      int                      `json:"updated"`
+	Removed      int                      `json:"removed"`
 }
 
 var ErrScanning = errors.New("scan in progress")
@@ -149,10 +166,33 @@ func (idx *Index) Scan(ctx context.Context) (Stats, error) {
 	if err := s.narou(); err != nil {
 		return Stats{}, err
 	}
-	if err := s.yukkuri(); err != nil {
+	if _, err := tx.ExecContext(ctx, "SAVEPOINT yukkuri"); err != nil {
 		return Stats{}, err
 	}
+	updated := s.stats.Updated
+	if err := s.yukkuri(idx.dir); err != nil {
+		log.Printf("scan yukkuri: %v", err)
+		if _, rollbackErr := tx.ExecContext(ctx, "ROLLBACK TO yukkuri"); rollbackErr != nil {
+			return Stats{}, rollbackErr
+		}
+		s.stats.Updated = updated
+		s.stats.YukkuriError = "anko.db の形式またはデータが不正です"
+		if errors.Is(err, fs.ErrNotExist) {
+			s.stats.YukkuriError = "anko.db が見つかりません"
+		}
+		if errors.Is(err, fs.ErrPermission) {
+			s.stats.YukkuriError = "anko.db または作品の読み取り権限がありません"
+		}
+		var count int
+		if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM items WHERE collection='yukkuri'").Scan(&count); err != nil {
+			return Stats{}, err
+		}
+		s.stats.Counts[model.CollectionYukkuri] = count
+	}
 	for id := range s.old {
+		if s.stats.YukkuriError != "" && strings.HasPrefix(string(id), "yukkuri:") {
+			continue
+		}
 		if _, err := tx.ExecContext(ctx, "DELETE FROM items WHERE id=?", id); err != nil {
 			return Stats{}, err
 		}
@@ -161,6 +201,7 @@ func (idx *Index) Scan(ctx context.Context) (Stats, error) {
 	if err := tx.Commit(); err != nil {
 		return Stats{}, err
 	}
+	idx.warning.Store(new(s.stats.YukkuriError))
 	return s.stats, nil
 }
 

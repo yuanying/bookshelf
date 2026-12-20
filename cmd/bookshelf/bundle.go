@@ -51,7 +51,7 @@ func serveBundle(w http.ResponseWriter, r *http.Request, idx *catalog.Index) {
 	if r.Method == http.MethodHead {
 		return
 	}
-	if err := epub.Write(r.Context(), w, idx.FS(), title, stories); err != nil {
+	if err := epub.Write(r.Context(), w, idx, title, stories); err != nil {
 		if r.Context().Err() == nil {
 			log.Printf("bundle: %v", err)
 		}

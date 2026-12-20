@@ -5,7 +5,6 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"encoding/xml"
-
 	"io/fs"
 	"net/http"
 	"net/http/httptest"

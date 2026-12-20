@@ -25,7 +25,14 @@ func registerCatalog(mux *http.ServeMux, idx *catalog.Index) {
 			return
 		}
 		page, err := books.Search(r.Context(), p)
-		respond(w, page, err)
+		if err != nil || p.Collection != model.CollectionYukkuri {
+			respond(w, page, err)
+			return
+		}
+		respond(w, struct {
+			download.Page
+			YukkuriError string `json:"yukkuri_error,omitempty"`
+		}{page, idx.YukkuriError()}, nil)
 	})
 	mux.HandleFunc("GET /api/items/{id}", func(w http.ResponseWriter, r *http.Request) {
 		item, err := books.GetItem(r.Context(), model.ItemID(r.PathValue("id")))

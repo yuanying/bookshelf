@@ -61,7 +61,7 @@ func walkItem(ctx context.Context, idx *catalog.Index, item model.Item, visit vi
 			return readEpisode(episodes.FS, e, resolve)
 		}, func(_ catalog.Episode, p *part) error { return visit(books, p) })
 	case model.CollectionYukkuri:
-		p, err := storyText(books, catalog.Hit{ID: id, Title: item.Title, Authors: item.Authors, Date: item.Date, Rating: item.Rating})
+		p, err := storyText(ctx, idx, catalog.Hit{ID: id, Title: item.Title, Authors: item.Authors, Date: item.Date, Rating: item.Rating})
 		if err != nil {
 			return err
 		}
@@ -94,7 +94,7 @@ func (r Reader) Search(ctx context.Context, p catalog.SearchParams) (Page, error
 		w.version.Write([]byte(story.ID + "\x00"))
 	}
 	err = addParts(ctx, stories, func(hit catalog.Hit) (*part, error) {
-		return storyText(r.Index.FS(), hit)
+		return storyText(ctx, r.Index, hit)
 	}, func(hit catalog.Hit, p *part) error {
 		return render(hit.ID, r.Prefix, w.add)(r.Index.FS(), p)
 	})
@@ -104,8 +104,8 @@ func (r Reader) Search(ctx context.Context, p catalog.SearchParams) (Page, error
 	return w.page()
 }
 
-func storyText(books fs.FS, hit catalog.Hit) (*part, error) {
-	story, err := ReadStory(books, hit.ID)
+func storyText(ctx context.Context, idx *catalog.Index, hit catalog.Hit) (*part, error) {
+	story, err := ReadStory(ctx, idx, hit.ID)
 	if err != nil {
 		return nil, err
 	}
