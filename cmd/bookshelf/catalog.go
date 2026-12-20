@@ -74,6 +74,8 @@ func respond(w http.ResponseWriter, value any, err error) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": catalog.ErrTooManyStories.Error()})
 	case errors.Is(err, text.ErrUnsupported):
 		writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": text.ErrUnsupported.Error()})
+	case errors.Is(err, reviews.ErrInvalidChange):
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 	case errors.Is(err, reviews.ErrInvalidBody):
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid review body"})
 	case errors.Is(err, reviews.ErrNoWriter):

@@ -131,6 +131,7 @@ func newHandler(idx *catalog.Index, store *reviews.Store, protect protection, pr
 		registerText(api, idx)
 		registerReading(api, idx)
 		registerReviews(api, store)
+		registerLibrary(api, store)
 		mux.Handle("/api/", protect.web(api))
 	}
 	if protect.files == nil {

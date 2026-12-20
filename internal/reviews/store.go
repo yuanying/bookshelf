@@ -39,7 +39,7 @@ type Store struct {
 	index *catalog.Index
 }
 
-const schema = `
+const schema = librarySchema + `
 CREATE TABLE IF NOT EXISTS reviews (
  item_id TEXT NOT NULL,
  writer_id TEXT NOT NULL,
