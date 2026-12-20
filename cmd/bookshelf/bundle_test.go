@@ -5,7 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"encoding/xml"
-	"fmt"
+
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
@@ -14,22 +14,23 @@ import (
 	"testing/fstest"
 
 	"github.com/yuanying/bookshelf/internal/catalog"
+	"github.com/yuanying/bookshelf/internal/testanko"
 )
 
 func TestBundle(t *testing.T) {
-	row := func(no int, title, author, date string, rating int) string {
-		return fmt.Sprintf(`<tr><td><img src="icoBadge"></td><td>anko%d</td><td><a>%s</a></td><td><span>風景</span></td><td></td><td></td><td><a>%s</a></td><td>%d</td><td></td><td></td><td></td><td></td><td></td><td>%s 12:34:56</td></tr>`, no, title, author, rating, date)
+	row := func(no int, title, author, date string, rating int) testanko.Work {
+		return testanko.Work{No: no, Title: title, Author: author, Date: date + " 12:34:56", Good: rating, Genres: []string{"風景"}}
 	}
 	_, h := downloadShelf(t, map[string]string{
-		"yukkuri/db/raw/1.html": "<table>" +
-			row(1, "空 &amp; 海", "A", "24/03/01", 7) +
-			row(2, "雲", "A", "24/03/31", 9) +
-			row(3, "雪", "B", "24/03/30", 10) +
-			row(4, "雨", "A", "24/02/29", 11) +
-			row(5, "霧", "A", "24/03/10", 8) +
-			row(6, "星", "A", "24/03/20", 6) + "</table>",
+		testanko.Path: testanko.DB(t,
+			row(1, "空 & 海", "A", "2024-03-01", 7),
+			row(2, "雲", "A", "2024-03-31", 9),
+			row(3, "雪", "B", "2024-03-30", 10),
+			row(4, "雨", "A", "2024-02-29", 11),
+			row(5, "霧", "A", "2024-03-10", 8),
+			row(6, "星", "A", "2024-03-20", 6)),
 		"yukkuri/db/ss/00/1/index.txt":  base64.StdEncoding.EncodeToString([]byte(`朝<br>水 &amp; 空<script>bad()</script>`)),
-		"yukkuri/db/ss/00/1/index.yaml": ":images: [海.png]",
+		"yukkuri/db/ss/00/1/index.html": `<a href="published/src/海.png"></a>`,
 		"yukkuri/db/ss/00/1/海.png":      "image",
 		"yukkuri/db/ss/00/2/index.txt":  "YQ==",
 	})

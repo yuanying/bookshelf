@@ -10,12 +10,13 @@ import (
 	"testing"
 
 	"github.com/yuanying/bookshelf/internal/catalog"
+	"github.com/yuanying/bookshelf/internal/testanko"
 )
 
 func TestTextAPI(t *testing.T) {
 	root := t.TempDir()
 	for name, data := range map[string]string{
-		"yukkuri/db/raw/1.html":        `<table><tr><td><img src="icoBadge"></td><td>anko1</td><td><a>本</a></td><td></td><td></td><td></td><td></td><td>5</td><td></td><td></td><td></td><td></td><td></td><td>23/01/02 00:00:00</td></tr></table>`,
+		testanko.Path:                  testanko.DB(t, testanko.Work{No: 1, Title: "本", Author: "", Good: 5, Date: "2023-01-02 00:00:00"}),
 		"yukkuri/db/ss/00/1/index.txt": "YWJj",
 	} {
 		file := filepath.Join(root, name)

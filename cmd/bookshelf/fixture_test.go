@@ -478,22 +478,12 @@ func writeFixture(t *testing.T, root string) []fixtureStory {
 
 	authors := []string{"青井", "青井", "青井", "黒川あん", "黒川あん", "白石", ""}
 	genres := [][]string{{"愛で", "日常"}, {"観察"}, {"旅", "風景"}, {"ほのぼの"}, {"不思議", "夜"}}
-	var rows strings.Builder
+	var works []testanko.Work
 	var stories []fixtureStory
 	for i, title := range fixtureStoryTitles {
 		no := 4100 + i*7
 		author := authors[i%len(authors)]
-		var spans strings.Builder
-		for _, genre := range genres[i%len(genres)] {
-			spans.WriteString("<span>" + genre + "</span>")
-		}
-		credit := ""
-		if author != "" {
-			credit = fmt.Sprintf("<a>%s(%d)</a>", author, 5)
-		}
-		fmt.Fprintf(&rows, `<tr><td><img src="icoBadge"></td><td>anko%d</td><td><a>%s</a></td><td>%s</td><td></td>
-<td></td><td>%s</td><td>%d</td><td></td><td></td><td></td><td></td><td>%dKB</td><td>24/%02d/%02d 21:%02d:00</td></tr>`,
-			no, title, spans.String(), credit, (i*37+11)%190, 3+i%14, 1+i%12, 1+(i*5)%27, i%60)
+		works = append(works, testanko.Work{No: no, Title: title, Author: author, Genres: genres[i%len(genres)], Good: (i*37 + 11) % 190, Size: fmt.Sprintf("%dKB", 3+i%14), Date: fmt.Sprintf("2024-%02d-%02d 21:%02d:00", 1+i%12, 1+(i*5)%27, i%60)})
 		stories = append(stories, fixtureStory{no, title, author})
 		dir := fmt.Sprintf("yukkuri/db/ss/%02d/%d/", no/1000, no)
 		if i == 5 {
@@ -505,10 +495,10 @@ func writeFixture(t *testing.T, root string) []fixtureStory {
 		}
 		write(dir+"index.txt", []byte(base64.StdEncoding.EncodeToString([]byte(body))))
 		if i == 0 {
-			write(dir+"index.yaml", []byte(":images: [hill.png]\n"))
+			write(dir+"index.html", []byte(`<a href="published/src/hill.png"></a>`))
 			write(dir+"hill.png", fixturePNG(t))
 		}
 	}
-	write("yukkuri/db/raw/001.html", []byte("<table>"+rows.String()+"</table>"))
+	write(testanko.Path, []byte(testanko.DB(t, works...)))
 	return stories
 }

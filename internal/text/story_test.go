@@ -1,33 +1,31 @@
 package text_test
 
 import (
-	"encoding/base64"
-	"slices"
+	"errors"
+	"io/fs"
 	"testing"
-	"testing/fstest"
 
+	"github.com/yuanying/bookshelf/internal/testanko"
 	"github.com/yuanying/bookshelf/internal/text"
 )
 
-func TestStoryKeepsHTMLAndImageNamesForBundling(t *testing.T) {
-	const dir = "yukkuri/db/ss/02/2345"
-	const fragment = "朝<br />水 &amp; 空"
-	books := fstest.MapFS{
-		dir + "/index.txt":  {Data: []byte(base64.StdEncoding.EncodeToString([]byte(fragment)) + "\n")},
-		dir + "/index.yaml": {Data: []byte(":images:\n- lake.png\n- sky.jpg\n")},
+func TestStoryImagesFollowPageThenUnlinkedAttachmentsWithoutGaps(t *testing.T) {
+	root := t.TempDir()
+	const dir = "yukkuri/db/ss/02/2345/"
+	put(t, root, testanko.Path, testanko.DB(t, testanko.Work{No: 2345, Date: "2024-01-02 00:00:00", Attachments: []string{"z.png", "b.png", "a.png", "missing.png", "../outside.png"}}))
+	put(t, root, dir+"index.txt", "YQ==")
+	put(t, root, dir+"index.html", `<a href="/published/src/z.png"></a><a href="published/src/gone.png"></a><a href="published/src/c.png"></a><a href="published/src/../outside.png"></a>`)
+	for _, name := range []string{"a.png", "b.png", "c.png", "z.png", "../outside.png"} {
+		put(t, root, dir+name, name)
 	}
-	story, err := text.ReadStory(books, "yukkuri:2345")
-	if err != nil || story.Dir != dir || story.HTML != fragment || !slices.Equal(story.Images, []string{"lake.png", "sky.jpg"}) {
-		t.Fatalf("story = %+v, %v", story, err)
+	idx := scan(t, root)
+	for i, want := range []string{"z.png", "c.png", "a.png", "b.png"} {
+		data, _, err := text.Image(t.Context(), idx, "yukkuri:2345", i+1)
+		if err != nil || string(data) != want {
+			t.Fatalf("image %d = %q, %v", i+1, data, err)
+		}
 	}
-}
-
-func TestStoryRejectsImagesOutsideItsDirectory(t *testing.T) {
-	books := fstest.MapFS{
-		"yukkuri/db/ss/00/1/index.txt":  {Data: []byte("YQ==")},
-		"yukkuri/db/ss/00/1/index.yaml": {Data: []byte(":images: [../other.png]")},
-	}
-	if _, err := text.ReadStory(books, "yukkuri:1"); err == nil {
-		t.Fatal("accepted image outside the SS directory")
+	if _, _, err := text.Image(t.Context(), idx, "yukkuri:2345", 5); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("unexpected fifth image: %v", err)
 	}
 }
