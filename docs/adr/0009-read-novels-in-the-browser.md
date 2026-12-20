@@ -27,6 +27,7 @@
 
 ## Related ADRs
 
+- Related: [ADR-0012 読書記録をサーバーに保存して書き手ごとに同期する](0012-sync-library.md)
 - Supersedes in part: [ADR-0002 出典ごとに取り込んだ本を共通の項目として扱う](0002-model-library-items.md)
 - Supersedes in part: [ADR-0006 Web は gated を通し本人にだけ公開する](0006-gate-web-access.md)
 - Related: [ADR-0004 感想を本棚の中で書き手ごとに保存する](0004-keep-reviews-in-bookshelf.md)

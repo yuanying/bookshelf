@@ -23,6 +23,7 @@
 
 ## Related ADRs
 
+- Related: [ADR-0012 読書記録をサーバーに保存して書き手ごとに同期する](0012-sync-library.md)
 - Related: [ADR-0009 小説を本棚のブラウザ画面で読む](0009-read-novels-in-the-browser.md)
 
 ## References

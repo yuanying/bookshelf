@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -55,7 +56,11 @@ func TestWebE2E(t *testing.T) {
 
 	asOwner := func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			next.ServeHTTP(w, r.WithContext(reviews.WithWriter(r.Context(), "yuanying")))
+			writer := "yuanying"
+			if synthetic && strings.HasPrefix(r.URL.Path, "/api/library") {
+				writer = cmp.Or(r.Header.Get("X-Test-Writer"), writer)
+			}
+			next.ServeHTTP(w, r.WithContext(reviews.WithWriter(r.Context(), model.WriterID(writer))))
 		})
 	}
 	addr := cmp.Or(os.Getenv("BOOKSHELF_E2E_LISTEN"), "127.0.0.1:19385")

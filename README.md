@@ -19,7 +19,7 @@ make build
 
 本棚を用意せずに画面を試すには `make demo` を実行します。合成の本棚を作り、認証なしで [http://127.0.0.1:18082](http://127.0.0.1:18082) に書き手 `yuanying` として出します。待ち受けるアドレスは `DEMO_LISTEN` で変えられます。`make demo DEMO_BOOKS="$HOME/shared/data/books"` は実際の本棚を読み取り専用で出します。どちらも索引と感想は一時ディレクトリに置き、終了すると消えます。
 
-`-reviews` は感想を保存する SQLite ファイルです。既定は `bookshelf-reviews.db` で、環境変数は `BOOKSHELF_REVIEWS` です。索引とは別のファイルを本棚の外の永続領域に置き、バックアップしてください。原本から感想は復元できません。
+`-reviews` は感想と読書記録、手動のコレクション、規則を保存する SQLite ファイルです。既定は `bookshelf-reviews.db` で、環境変数は `BOOKSHELF_REVIEWS` です。索引とは別のファイルを本棚の外の永続領域に置き、バックアップしてください。原本からこれらの記録は復元できません。
 
 ## Web の認証
 
@@ -35,7 +35,7 @@ make build
 - **読む。** Kindle と narou の EPUB、ゆっくりの短編をブラウザで縦書き・右綴じで読みます。組版には [foliate-js](https://github.com/johnfactotum/foliate-js) を使います。横書き、スクロール、文字の大きさ、行間、書体、紙の色を選べます。目次、本文の検索、しおり、感想は読む画面の横に開きます。長い目次は章名で絞れます。変換済み EPUB がない narou の作品は検索と感想だけを利用できます。
 - **短編。** 一覧から開くと、検索結果のうちゆっくりの話だけを同じ順で移動できます。直リンクでは作者が分かる場合に同じ作者の話を古い順にたどれます。
 - **引用。** 本文を選択し、**引用して感想へ** を押します。下書きがあればその末尾に、なければ保存済みの自分の感想の末尾に追記します。**保存** を押すまでサーバーの感想は変わりません。
-- **読書記録。** しおり、読書位置、読書状態、手動のコレクション、感想の下書きはこのブラウザの `localStorage` に保存します。端末間の同期はありません。版違いで保存位置を開けないときは進み具合から再開します。
+- **読書記録。** しおり、読書位置、読書状態、手動のコレクション、規則を端末間で同期します。最初に各端末で本棚を開くと、以前の記録も取り込みます。タブに戻ると他の端末の変更を取得します。送れなかった変更はブラウザに残り、**未送信 n 件** を押すと再送します。読む画面の設定と感想の下書きは端末ごとに保存します。版違いで保存位置を開けないときは進み具合から再開します。
 - **コレクション。** 同じ著者で書名の先頭か末尾が共通する本をシリーズにまとめます。ゆっくりの短編は作者でまとめます。
 
 読む画面は EPUB のページを同じオリジンのフレームに表示します。本に入っているスクリプトを動かさないよう、画面には `script-src 'self'` の Content-Security-Policy を付けて配信します。
@@ -92,6 +92,31 @@ make build
 
 一覧はログイン中の `current_writer_id` と更新の新しい順の `reviews` 配列を返します。各感想は `item_id`、`writer_id`、`body`、`updated_at` を持ちます。一覧にはさらに `item_missing` が付きます。索引から消えた項目の感想は `item_missing: true` で残り、同じパスに置いた別の本には引き継ぎません。
 
+## 読書記録の同期の JSON API
+
+感想と同じ Web 認証で書き手を決めます。自分の記録だけを読み書きできます。
+
+- `GET /api/library` は `current_writer_id`、削除を含む変更の配列 `changes`、次のカーソル `cursor` を返します。`GET /api/library?since=42` のように前回のカーソルを渡すと、以後に受理した単位の現在値だけを返します。
+- `POST /api/library/changes` は変更の配列を受け取り、入力順に `{"accepted":true,"current":変更}` の配列を返します。任意の `X-Library-Writer` ヘッダで予想する書き手 ID をパーセントエンコードして送ると、認証結果と異なる場合は `401` になります。
+
+変更の例です。削除は `value` の代わりに `"deleted":true` を送ります。
+
+```json
+[{"kind":"rule","id":"r1","updated_at":"2026-12-20T01:23:45.000Z","value":{"id":"r1","name":"航海","title":"^航海","author":"","collection":"both"}}]
+```
+
+| `kind` | `id` | `value` |
+| --- | --- | --- |
+| `reading` | 項目 ID | `book` と任意の `status`（`want`、`reading`、`finished`）、位置 `last`、日時 `opened`、`finished` |
+| `bookmark` | しおり ID | `id`、`book`、位置の各フィールド、`name`、`note`、`excerpt`、日時 `created` |
+| `shelf` | 手動のコレクション ID | `id`、`name`、`note`、本の配列 `books`、日時 `created` |
+| `rule` | 規則 ID | `id`、`name`、正規表現 `title` と `author`、`collection`（`kindle`、`narou`、`both`） |
+
+本は `id`、`title`、`authors`、`collection` と任意の真偽値 `cover` を持ちます。位置は `cfi`、`fraction`（0〜1）、`label` です。日時は RFC 3339 です。
+
+同じ種類と ID では端末の変更時刻 `updated_at` が保存済みの時刻より新しい場合だけ受理します。ミリ秒単位で比べ、サーバーより 5 分以上先ならサーバーの時刻を使います。古い変更にも削除の印を含む現在値を返します。
+不正な値や上限超過は配列全体を `400` にします。上限は 1 回 256 件かつ 4 MiB、各 `value` は 1 MiB、正規表現は各 16 KiB です。本を移動した後も以前の記録を同期できるよう、索引にない項目 ID も受け付けます。
+
 ## 書斎の MCP
 
 Web と同じポートで Streamable HTTP の `https://books.fraction.jp/mcp` を提供します。次の設定で有効にします。
@@ -120,5 +145,6 @@ curl -fsS -H "Authorization: Bearer $BOOKSHELF_TOKEN" -o book.epub "$url"
 
 - `make help` で開発コマンドを表示します。`make test lint` で Go のテストと静的検査、TypeScript の型チェックを実行します。
 - `make web` の後に `npm --prefix web/_ui run test:e2e` で Chromium の操作テストを実行します。初回は `web/_ui` で `npx playwright install chromium` を実行してください。
+- Web E2E は日次で、前回成功したときから main が変わった場合に実行します。手動実行では変更の有無を問いません。
 - `vX.Y.Z` タグで GitHub Release と `ghcr.io/yuanying/bookshelf` の Linux amd64 イメージを発行します。イメージのタグは `X.Y.Z`、`X.Y`、`latest` です。初回リリース後、週次ワークフローは Renovate だけによるリリース対象の変更をパッチ版として発行します。
 - 設計の理由は [ADR](docs/adr/) を参照してください。

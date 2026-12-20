@@ -1,5 +1,9 @@
 import { expect, test, type Page } from "@playwright/test";
 
+test.beforeEach(async ({ context }, info) => {
+  await context.setExtraHTTPHeaders({ "X-Test-Writer": info.testId });
+});
+
 const voyage = "/?read=" + encodeURIComponent("kindle:asin:B0FIXTURE1");
 
 // The book pages live in a frame inside a closed shadow root, which locators cannot reach.
@@ -21,6 +25,47 @@ async function turn(page: Page, pages: number) {
     await expect.poll(() => position(page)).toBeGreaterThan(before);
   }
 }
+
+test("タブに戻ると別端末で挟んだしおりと最後の位置が詳細に現れる", async ({ page, browser }, info) => {
+  const other = await browser.newPage({ extraHTTPHeaders: { "X-Test-Writer": info.testId } });
+  try {
+    await other.goto("/?item=kindle:asin:B0FIXTURE1");
+    await expect(other.getByRole("link", { name: "読む", exact: true })).toBeVisible();
+    await page.goto(voyage);
+    await bookFrame(page);
+    await turn(page, 3);
+    const percent = await page.locator(".reader-percent").innerText();
+    const saved = page.waitForResponse(r => r.url().endsWith("/api/library/changes") &&
+      r.ok() && r.request().postDataJSON().some((change: { kind: string }) => change.kind === "bookmark"));
+    await page.getByRole("button", { name: "この頁にしおりを挟む" }).click();
+    await saved;
+    await other.bringToFront();
+    await other.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    await expect(other.getByRole("button", { name: "外す" })).toBeVisible();
+    await expect(other.getByRole("link", { name: `続きから読む（${percent}）` })).toBeVisible();
+  } finally {
+    await other.close();
+  }
+});
+
+test("旧版の読書記録が初回にサーバーへ移って別端末でも読める", async ({ page, browser }, info) => {
+  await page.addInitScript(() => {
+    const book = { id: "kindle:asin:B0FIXTURE1", title: "航海", authors: [], collection: "kindle" };
+    localStorage.setItem("bookshelf.reading." + book.id, JSON.stringify({
+      book, bookmarks: [], status: "reading", last: { cfi: "epubcfi(/6/2)", fraction: 0.42, label: "港" },
+    }));
+  });
+  const saved = page.waitForResponse(r => r.url().endsWith("/api/library/changes") && r.ok());
+  await page.goto("/");
+  await saved;
+  const other = await browser.newPage({ extraHTTPHeaders: { "X-Test-Writer": info.testId } });
+  try {
+    await other.goto("/?item=kindle:asin:B0FIXTURE1");
+    await expect(other.getByRole("link", { name: "続きから読む（42%）" })).toBeVisible();
+  } finally {
+    await other.close();
+  }
+});
 
 test("引用は保存済みの自分の感想の末尾に足す", async ({ page }) => {
   await page.request.put("/api/items/kindle:asin:B0FIXTURE1/review", { data: { body: "以前の感想。" } });
