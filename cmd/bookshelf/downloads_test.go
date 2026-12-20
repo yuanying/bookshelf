@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/yuanying/bookshelf/internal/catalog"
+	"github.com/yuanying/bookshelf/internal/testanko"
 )
 
 func downloadShelf(t *testing.T, files map[string]string) (*catalog.Index, http.Handler) {
@@ -41,10 +42,9 @@ func TestTextDownloadIncludesIllustrationsBeyondFirstPage(t *testing.T) {
 	const dir = "yukkuri/db/ss/00/7/"
 	body := strings.Repeat("波", 350000)
 	idx, _ := downloadShelf(t, map[string]string{
-		"yukkuri/db/raw/1.html": `<table><tr><td><img src="icoBadge"></td><td>anko7</td><td><a>丘</a></td><td></td><td></td><td></td><td><a>青井</a></td>
-<td>3</td><td></td><td></td><td></td><td></td><td></td><td>24/03/01 12:34:56</td></tr></table>`,
+		testanko.Path:      testanko.DB(t, testanko.Work{No: 7, Title: "丘", Author: "青井", Good: 3, Date: "2024-03-01 12:34:56"}),
 		dir + "index.txt":  base64.StdEncoding.EncodeToString([]byte(body)),
-		dir + "index.yaml": ":images: [hill.png]",
+		dir + "index.html": `<a href="published/src/hill.png"></a>`,
 		dir + "hill.png":   string(fixturePNG(t)),
 	})
 	allow := func(next http.Handler) http.Handler { return next }

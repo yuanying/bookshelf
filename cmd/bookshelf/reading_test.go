@@ -15,6 +15,7 @@ import (
 	"testing/fstest"
 
 	"github.com/yuanying/bookshelf/internal/catalog"
+	"github.com/yuanying/bookshelf/internal/testanko"
 )
 
 func coverShelf(t *testing.T) http.Handler {
@@ -125,8 +126,8 @@ func TestUnchangedCoverIsNotSentAgain(t *testing.T) {
 
 func TestMixedSearchOnlyOffersStoriesForNavigation(t *testing.T) {
 	_, h := downloadShelf(t, map[string]string{
-		"kindle/book.epub":      string(fixtureEPUB(t, fixtureBook{title: "港の物語"})),
-		"yukkuri/db/raw/1.html": `<table><tr><td><img src="icoBadge"></td><td>anko1</td><td><a>港の物語</a></td><td></td><td></td><td></td><td></td><td>5</td><td></td><td></td><td></td><td></td><td></td><td>23/01/02 00:00:00</td></tr></table>`,
+		"kindle/book.epub": string(fixtureEPUB(t, fixtureBook{title: "港の物語"})),
+		testanko.Path:      testanko.DB(t, testanko.Work{No: 1, Title: "港の物語", Author: "", Good: 5, Date: "2023-01-02 00:00:00"}),
 	})
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, httptest.NewRequest("GET", "/api/items/yukkuri:1/neighbors?query=港の物語", nil))
@@ -140,12 +141,10 @@ func TestMixedSearchOnlyOffersStoriesForNavigation(t *testing.T) {
 }
 
 func TestOneStoryOpensAsAVerticalBookWithItsIllustration(t *testing.T) {
-	const row = `<tr><td><img src="icoBadge"></td><td>anko7</td><td><a>丘</a></td><td></td><td></td><td></td><td><a>青井</a></td>
-<td>3</td><td></td><td></td><td></td><td></td><td></td><td>24/03/01 12:34:56</td></tr>`
 	_, h := downloadShelf(t, map[string]string{
-		"yukkuri/db/raw/1.html":         "<table>" + row + "</table>",
+		testanko.Path:                   testanko.DB(t, testanko.Work{No: 7, Title: "丘", Author: "青井", Good: 3, Date: "2024-03-01 12:34:56"}),
 		"yukkuri/db/ss/00/7/index.txt":  base64.StdEncoding.EncodeToString([]byte(`朝<br>夕`)),
-		"yukkuri/db/ss/00/7/index.yaml": ":images: [丘.png]",
+		"yukkuri/db/ss/00/7/index.html": `<a href="published/src/丘.png"></a>`,
 		"yukkuri/db/ss/00/7/丘.png":      "image",
 	})
 	w := httptest.NewRecorder()

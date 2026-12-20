@@ -120,7 +120,7 @@ func serveStory(w http.ResponseWriter, r *http.Request, idx *catalog.Index, item
 	if r.Method == http.MethodHead {
 		return
 	}
-	if err := epub.Write(r.Context(), w, idx.FS(), item.Title, []catalog.Hit{story}); err != nil {
+	if err := epub.Write(r.Context(), w, idx, item.Title, []catalog.Hit{story}); err != nil {
 		if r.Context().Err() == nil {
 			log.Printf("story: %v", err)
 		}

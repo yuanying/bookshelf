@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/yuanying/bookshelf/internal/reviews"
+	"github.com/yuanying/bookshelf/internal/testanko"
 )
 
 type jwksTransport func(*http.Request) (*http.Response, error)
@@ -118,7 +119,7 @@ func TestGatedSeparatesRelayResidentAndWebWriter(t *testing.T) {
 		t.Fatal(err)
 	}
 	idx, _ := downloadShelf(t, map[string]string{
-		"yukkuri/db/raw/1.html":        "<table><tr><td><img src=\"icoBadge\"></td><td>anko7</td><td><a>海</a></td><td></td><td></td><td></td><td><a>A</a></td><td>7</td><td></td><td></td><td></td><td></td><td></td><td>24/03/01 12:34:56</td></tr></table>",
+		testanko.Path:                  testanko.DB(t, testanko.Work{No: 7, Title: "海", Author: "A", Good: 7, Date: "2024-03-01 12:34:56"}),
 		"yukkuri/db/ss/00/7/index.txt": "YQ==",
 	})
 	h := newHandler(idx, nil, protect, "https://books.fraction.jp/files")

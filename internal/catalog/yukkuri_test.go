@@ -10,23 +10,21 @@ import (
 
 	"github.com/yuanying/bookshelf/internal/catalog"
 	"github.com/yuanying/bookshelf/internal/model"
+	"github.com/yuanying/bookshelf/internal/testanko"
 )
 
-func row(no, good int, date, author string) string {
-	return fmt.Sprintf(`<tr><td><img src="/icoBadge.png"></td><td>anko%d</td>
- <td><a>海の物語 %d</a></td><td><span>島めぐり</span><span>風景</span></td><td><span>南の島</span></td>
- <td></td><td><a>%s</a></td><td><b>%d</b></td><td></td><td></td><td></td><td></td>
- <td><span>3KB</span></td><td>%s</td></tr>`, no, no, author, good, date)
+func row(no, good int, date, author string) testanko.Work {
+	return testanko.Work{No: no, Good: good, Title: fmt.Sprintf("海の物語 %d", no), Date: date, Author: author, Size: "3KB", Sub: "南の島", Genres: []string{"島めぐり", "風景"}}
 }
 
 func TestStoryNeighborsBeyondFirstHundredStayWithinAuthor(t *testing.T) {
 	root := t.TempDir()
-	var rows strings.Builder
+	var rows []testanko.Work
 	for i := 1; i <= 102; i++ {
-		rows.WriteString(row(i, i, "23/01/02 00:00:00", "青"))
+		rows = append(rows, row(i, i, "2023-01-02 00:00:00", "青"))
 	}
-	rows.WriteString(row(103, 3, "23/01/02 00:00:00", "白"))
-	put(t, root, "yukkuri/db/raw/1.html", "<table>"+rows.String()+"</table>")
+	rows = append(rows, row(103, 3, "2023-01-02 00:00:00", "白"))
+	put(t, root, testanko.Path, testanko.DB(t, rows...))
 	idx := open(t, root)
 	if _, err := idx.Scan(t.Context()); err != nil {
 		t.Fatal(err)
@@ -39,8 +37,9 @@ func TestStoryNeighborsBeyondFirstHundredStayWithinAuthor(t *testing.T) {
 
 func TestUntitledStoryCanBeFoundByItsAnkoNumber(t *testing.T) {
 	root := t.TempDir()
-	untitled := strings.Replace(row(42, 1, "23/01/02 00:00:00", ""), "海の物語 42", "", 1)
-	put(t, root, "yukkuri/db/raw/001.html", "<table>"+untitled+"</table>")
+	untitled := row(42, 1, "2023-01-02 00:00:00", "")
+	untitled.Title = ""
+	put(t, root, testanko.Path, testanko.DB(t, untitled))
 	c := open(t, root)
 	if _, err := c.Scan(t.Context()); err != nil {
 		t.Fatal(err)
@@ -53,7 +52,7 @@ func TestUntitledStoryCanBeFoundByItsAnkoNumber(t *testing.T) {
 
 func TestYukkuriAnonymousZeroRatingAndIndependentSummary(t *testing.T) {
 	root := t.TempDir()
-	put(t, root, "yukkuri/db/raw/001.html", "<table>"+row(1234, 0, "23/01/02 23:59:59", "")+"</table>")
+	put(t, root, testanko.Path, testanko.DB(t, row(1234, 0, "2023-01-02 23:59:59", "")))
 	c := open(t, root)
 	if _, err := c.Scan(t.Context()); err != nil {
 		t.Fatal(err)
@@ -87,14 +86,14 @@ func TestYukkuriAnonymousZeroRatingAndIndependentSummary(t *testing.T) {
 
 func TestSearchCombinesAuthorDateAndRatingAndPaginatesTies(t *testing.T) {
 	root := t.TempDir()
-	put(t, root, "yukkuri/db/raw/001.html", "<table>"+
-		row(1, 6, "23/01/02 23:59:59", "空(9)")+
-		row(2, 6, "23/01/02 00:00:00", "空(9)")+
-		row(3, 5, "23/01/02 12:00:00", "空(9)")+
-		row(4, 8, "23/01/01 23:59:59", "空(9)")+
-		row(5, 9, "23/01/03 00:00:00", "空(9)")+
-		row(6, 9, "23/01/02 12:00:00", "港")+
-		row(7, 7, "23/01/02 12:00:00", "空(9)")+"</table>")
+	put(t, root, testanko.Path, testanko.DB(t,
+		row(1, 6, "2023-01-02 23:59:59", "空"),
+		row(2, 6, "2023-01-02 00:00:00", "空"),
+		row(3, 5, "2023-01-02 12:00:00", "空"),
+		row(4, 8, "2023-01-01 23:59:59", "空"),
+		row(5, 9, "2023-01-03 00:00:00", "空"),
+		row(6, 9, "2023-01-02 12:00:00", "港"),
+		row(7, 7, "2023-01-02 12:00:00", "空")))
 	c := open(t, root)
 	if _, err := c.Scan(t.Context()); err != nil {
 		t.Fatal(err)
@@ -113,9 +112,9 @@ func TestSearchCombinesAuthorDateAndRatingAndPaginatesTies(t *testing.T) {
 
 func TestAuthorsOfACollectionAreCountedWithTheirRatingsAndNewestDate(t *testing.T) {
 	root := t.TempDir()
-	put(t, root, "yukkuri/db/raw/001.html", "<table>"+
-		row(1, 5, "23/01/02 00:00:00", "青井(2)")+row(2, 7, "23/03/04 00:00:00", "青井(2)")+
-		row(3, 1, "23/02/03 00:00:00", "白石(1)")+row(4, 9, "23/05/06 00:00:00", "")+"</table>")
+	put(t, root, testanko.Path, testanko.DB(t,
+		row(1, 5, "2023-01-02 00:00:00", "青井"), row(2, 7, "2023-03-04 00:00:00", "青井"),
+		row(3, 1, "2023-02-03 00:00:00", "白石"), row(4, 9, "2023-05-06 00:00:00", "")))
 	c := open(t, root)
 	if _, err := c.Scan(t.Context()); err != nil {
 		t.Fatal(err)
@@ -127,5 +126,31 @@ func TestAuthorsOfACollectionAreCountedWithTheirRatingsAndNewestDate(t *testing.
 	first := authors[0]
 	if first.Name != "青井" || first.Count != 2 || *first.Rating != 12 || first.Latest.Format("2006-01-02") != "2023-03-04" || authors[1].Name != "白石" {
 		t.Fatalf("authors = %+v", authors)
+	}
+}
+
+func TestUnreadableAnkoKeepsPreviousStoriesUntilRecovery(t *testing.T) {
+	root := t.TempDir()
+	db := testanko.DB(t, row(1, 3, "2023-01-01 00:00:00", "空"))
+	put(t, root, testanko.Path, db)
+	idx := open(t, root)
+	if _, err := idx.Scan(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	put(t, root, testanko.Path, "broken")
+	stats, err := idx.Scan(t.Context())
+	if err != nil || stats.Counts["yukkuri"] != 1 {
+		t.Fatalf("rescan: %+v %v", stats, err)
+	}
+	if _, err := idx.GetItem(t.Context(), "yukkuri:1"); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(stats.YukkuriError, "anko.db") || idx.YukkuriError() != stats.YukkuriError {
+		t.Fatalf("missing reason: %+v", stats)
+	}
+	put(t, root, testanko.Path, testanko.DB(t))
+	stats, err = idx.Scan(t.Context())
+	if err != nil || stats.Removed != 1 || idx.YukkuriError() != "" {
+		t.Fatalf("recovery: %+v %v", stats, err)
 	}
 }

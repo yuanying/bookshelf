@@ -211,6 +211,7 @@ function Home({ library, revision }: { library: Library; revision: number }) {
         </ul>
         {narou.length > 12 && <p className="more"><a className="button" href={href.shelf({ collection: "narou", sort: "date" })}>すべての作品</a></p>}
       </section>}
+      {stories.kind === "ready" && stories.data.yukkuri_error && <p role="alert">yukkuri を読めませんでした（{stories.data.yukkuri_error}）</p>}
       {stories.kind === "ready" && stories.data.items.length > 0 && <section className="shelf-section" aria-labelledby="shelf-yukkuri">
         <h2 className="section-title" id="shelf-yukkuri">
           <a href={href.shelf({ collection: "yukkuri", sort: "rating" })}>ゆっくりの短編</a>

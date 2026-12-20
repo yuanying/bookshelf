@@ -19,7 +19,7 @@ const hit = v.object({
   cover: v.optional(v.string()),
 });
 export type Hit = v.InferOutput<typeof hit>;
-export const page = v.object({ items: v.array(hit), next_cursor: v.optional(v.string()) });
+export const page = v.object({ yukkuri_error: v.optional(v.string()), items: v.array(hit), next_cursor: v.optional(v.string()) });
 export type Page = v.InferOutput<typeof page>;
 export const item = v.object({
   ...hit.entries,

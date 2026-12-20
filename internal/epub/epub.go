@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"hash/crc32"
 	"io"
-	"io/fs"
 	"strings"
 	"time"
 
@@ -79,7 +78,7 @@ func (b *book) mimetype() error {
 	return err
 }
 
-func Write(ctx context.Context, out io.Writer, books fs.FS, title string, stories []catalog.Hit) error {
+func Write(ctx context.Context, out io.Writer, idx *catalog.Index, title string, stories []catalog.Hit) error {
 	b := book{zip: zip.NewWriter(out)}
 	if err := b.mimetype(); err != nil {
 		return err
@@ -100,7 +99,7 @@ func Write(ctx context.Context, out io.Writer, books fs.FS, title string, storie
 			return err
 		}
 		id := fmt.Sprintf("ss%d", i+1)
-		if err := b.chapter(books, id, hit); err != nil {
+		if err := b.chapter(ctx, idx, id, hit); err != nil {
 			return err
 		}
 		fmt.Fprintf(&b.manifest, `<item id="%[1]s" href="%[1]s.xhtml" media-type="application/xhtml+xml"/>`, id)

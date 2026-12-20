@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/yuanying/bookshelf/internal/catalog"
+	"github.com/yuanying/bookshelf/internal/testanko"
 	"github.com/yuanying/bookshelf/internal/text"
 )
 
@@ -97,18 +98,20 @@ func TestNarouReadsCurrentEpisodeFilesAndNotesInTOCOrder(t *testing.T) {
 	}
 }
 
-func row(no, good int) string {
-	return fmt.Sprintf(`<tr><td><img src="icoBadge"></td><td>anko%d</td><td><a>旅%d</a></td>
-<td></td><td></td><td></td><td><a>空</a></td><td>%d</td><td></td><td></td><td></td><td></td><td></td><td>23/01/02 03:04:05</td></tr>`, no, no, good)
+func row(no, good int) testanko.Work {
+	return testanko.Work{No: no, Title: fmt.Sprintf("旅%d", no), Author: "空", Good: good, Date: "2023-01-02 03:04:05"}
 }
 
 func TestSearchJoinsMatchingStoriesInRatingOrder(t *testing.T) {
 	root := t.TempDir()
-	put(t, root, "yukkuri/db/raw/1.html", "<table>"+row(1, 3)+row(2, 4)+row(3, 2)+"</table>")
+	put(t, root, testanko.Path, testanko.DB(t, row(1, 3), row(2, 4), row(3, 2)))
 	put(t, root, "yukkuri/db/ss/00/1/index.txt", base64.StdEncoding.EncodeToString([]byte("川")))
 	put(t, root, "yukkuri/db/ss/00/2/index.txt", base64.StdEncoding.EncodeToString([]byte("風 &amp; 山<br />海")))
-	put(t, root, "yukkuri/db/ss/00/1/index.yaml", ":images: [sky.jpg]")
-	put(t, root, "yukkuri/db/ss/00/2/index.yaml", ":images: [a.jpg, b.jpg]")
+	put(t, root, "yukkuri/db/ss/00/1/index.html", `<a href="published/src/sky.jpg"></a>`)
+	put(t, root, "yukkuri/db/ss/00/1/sky.jpg", "sky")
+	put(t, root, "yukkuri/db/ss/00/2/index.html", `<a href="published/src/a.jpg"></a><a href="published/src/b.jpg"></a>`)
+	put(t, root, "yukkuri/db/ss/00/2/a.jpg", "a")
+	put(t, root, "yukkuri/db/ss/00/2/b.jpg", "b")
 	page, err := (text.Reader{Index: scan(t, root)}).Search(t.Context(), catalog.SearchParams{Collection: "yukkuri", Sort: "rating", MinRating: new(3)})
 	want := "# 旅2\n作者: 空\n日時: 2023-01-02 03:04:05\ngood: 4\n風 & 山\n海\n［挿絵 1］\n［挿絵 2］\n" +
 		"# 旅1\n作者: 空\n日時: 2023-01-02 03:04:05\ngood: 3\n川\n［挿絵 1］\n"
@@ -119,7 +122,7 @@ func TestSearchJoinsMatchingStoriesInRatingOrder(t *testing.T) {
 
 func TestPagesRejoinWithoutSplittingUTF8AndRejectChangedText(t *testing.T) {
 	root := t.TempDir()
-	put(t, root, "yukkuri/db/raw/1.html", "<table>"+row(1, 0)+"</table>")
+	put(t, root, testanko.Path, testanko.DB(t, row(1, 0)))
 	const source = "yukkuri/db/ss/00/1/index.txt"
 	body := strings.Repeat("朝🌅", 150000)
 	put(t, root, source, base64.StdEncoding.EncodeToString([]byte(body)))
