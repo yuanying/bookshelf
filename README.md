@@ -40,6 +40,14 @@ make build
 
 読む画面は EPUB のページを同じオリジンのフレームに表示します。本に入っているスクリプトを動かさないよう、画面には `script-src 'self'` の Content-Security-Policy を付けて配信します。
 
+### yukkuri の取り込み
+
+走査ごとに `yukkuri/db/anko.db` を索引と同じディレクトリに一時コピーし、読み取り専用で開きます。`works` の一行が一話です。作者は `authors` から引き、作者なしの話も取り込みます。項目 ID は `yukkuri:<作品番号>` のままです。`book/` の生成済み EPUB は取り込みません。
+
+本文と挿絵は `yukkuri/db/ss/` の作品ごとのディレクトリから読みます。`index.txt` が本文、`summary.txt` があればあらすじです。挿絵は `index.html` の `published/src/` へのリンク順で、その後にリンクのない `attachments` の画像を名前順で加えます。添付表がない場合はリンクだけを使います。ファイルがない画像は数えません。
+
+取り込みに失敗すると、ログと本棚の画面に理由が出ます。前回の yukkuri の項目は残り、kindle と narou は更新できます。次の走査で読み直します。失敗中は `POST /api/scan` と `GET /api/search?collection=yukkuri` の応答に `yukkuri_error` が入ります。
+
 ## 目録の JSON API
 
 `cmd/bookshelf` のハンドラと同じ検索・詳細取得を Go から `catalog.Index.Search` と `GetItem` で呼び出せます。

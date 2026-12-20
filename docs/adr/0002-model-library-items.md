@@ -19,7 +19,7 @@
    | --- | --- |
    | `kindle` | EPUB 一冊。サブディレクトリも対象。 |
    | `narou` | 一作品。索引と目次から認識し、変換済みファイルがなくても項目になる。 |
-   | `yukkuri` | 一つの SS（短編）。生成済みのまとめ EPUB は項目にしない。 |
+   | `yukkuri` | 作品を同期するツール `anko` の目録にある一つの SS（短編）。作者や本文がなくても項目にする。`anko` が生成した本は項目にしない。 |
 
    `refs`、macOS の補助ファイルやディレクトリ、変換道具とその作業データは対象外とする。
 2. **項目の境界。** 項目は collection、項目 ID、題、著者、日付、評価、あらすじ、タグを持つ。日付や評価がないことと、評価が 0 であることを区別する。評価は yukkuri の `good` とし、著者は本の著者を指す。
@@ -27,7 +27,7 @@
 4. **項目 ID。** collection と次の出典ごとの識別情報で決める。索引を再作成しても同じ ID にする。
    - `kindle` は OPF の `dc:identifier` にある ASIN で識別する。ASIN がない場合は EPUB の内容で識別する。同じ ASIN を持つ EPUB が複数ある場合は、感想を別の本に結び付けないよう、該当する全ファイルを内容で識別する。
    - ファイル内容で識別する場合は SHA-256 を使う。同じ collection で内容が同一の複製は一項目とする。パスや別形式の MOBI は項目 ID に含めない。
-   - `narou` はサイト名と作品コード、`yukkuri` は SS 番号で識別する。
+   - `narou` はサイト名と作品コード、`yukkuri` は SS 番号で識別する。`anko` の作者 ID は項目 ID に使わない。
 
 ### 本 ADR で決定しないこと
 
@@ -51,6 +51,8 @@ ASIN の重複が発生または解消すると、ASIN とファイル内容の�
 - Related: [ADR-0008 選んだ yukkuri の SS を縦書き EPUB にまとめる](0008-bundle-yukkuri-epub.md)
 
 ## References
+
+- yukkuri の `docs/adr/0002-sync-catalog-into-local-db.md` の Decision と `internal/store/store.go` の `works`・`authors` の定義（2026-12-20 確認）
 
 - [項目と感想の Go の型](../../internal/model/model.go) の `ItemID` と `Review`（2026-12-18 確認）
 - [ファイル本の取り込み](../../internal/catalog/books.go) の `scan.kindle` と [移動・改名と索引再作成の検証](../../internal/catalog/epub_test.go) の `TestMovedAndRenamedKindleBookRetainsIDAfterRebuild`（2026-12-19 確認）
