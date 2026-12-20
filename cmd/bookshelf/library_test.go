@@ -89,7 +89,7 @@ func TestInvalidLibraryChangeIsBadRequest(t *testing.T) {
 	for _, body := range []string{
 		strings.Replace(oldRule, `"title":""`, `"title":"["`, 1),
 		strings.Replace(oldRule, `"id":"a"`, `"id":"a","writer_id":"bob"`, 1),
-		`{"kind":"reading","id":"missing","updated_at":"2024-01-01T00:00:00Z","value":{"book":{"id":"missing","collection":"kindle","title":"x","authors":[]}}}`,
+		`{"kind":"reading","id":"a","updated_at":"2024-01-01T00:00:00Z","value":{"book":{"id":"b","collection":"kindle","title":"x","authors":[]}}}`,
 	} {
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, httptest.NewRequest("POST", "/api/library/changes", strings.NewReader("["+body+"]")))
@@ -99,22 +99,46 @@ func TestInvalidLibraryChangeIsBadRequest(t *testing.T) {
 	}
 }
 
+func TestShelfAcceptsBookMissingFromIndex(t *testing.T) {
+	h := libraryAPI(t)
+	got := postChanges(t, h, `{"kind":"shelf","id":"s","updated_at":"2024-01-02T00:00:00Z","value":{
+		"id":"s","name":"旅","created":"2024-01-01T00:00:00Z",
+		"books":[{"id":"kindle:path:old.epub","collection":"kindle","title":"航海","authors":[]}]
+	}}`)[0]
+	if !got.Accepted {
+		t.Fatal(got)
+	}
+}
+
+func librarySince(t *testing.T, h http.Handler, cursor int64) reviews.LibraryPage {
+	t.Helper()
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest("GET", "/api/library?since="+strconv.FormatInt(cursor, 10), nil))
+	var page reviews.LibraryPage
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &page) != nil {
+		t.Fatal(w.Body)
+	}
+	return page
+}
+
+func TestCursorIncludesUpdateToExistingRule(t *testing.T) {
+	h := libraryAPI(t)
+	postChanges(t, h, oldRule)
+	start := librarySince(t, h, 0)
+	postChanges(t, h, newRule)
+	page := librarySince(t, h, start.Cursor)
+	var rule reviews.Rule
+	if len(page.Changes) != 1 || json.Unmarshal(page.Changes[0].Value, &rule) != nil || rule.Name != "new" || page.Cursor <= start.Cursor {
+		t.Fatal(page)
+	}
+}
+
 func TestCursorIncludesLateArrivalForAnotherRule(t *testing.T) {
 	h := libraryAPI(t)
 	postChanges(t, h, newRule)
-	get := func(since string) reviews.LibraryPage {
-		t.Helper()
-		w := httptest.NewRecorder()
-		h.ServeHTTP(w, httptest.NewRequest("GET", "/api/library?since="+since, nil))
-		var page reviews.LibraryPage
-		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &page) != nil {
-			t.Fatal(w.Body)
-		}
-		return page
-	}
-	start := get("")
+	start := librarySince(t, h, 0)
 	postChanges(t, h, strings.ReplaceAll(oldRule, `"id":"a"`, `"id":"b"`))
-	page := get(strconv.FormatInt(start.Cursor, 10))
+	page := librarySince(t, h, start.Cursor)
 	if len(page.Changes) != 1 || page.Changes[0].ID != "b" || page.Cursor <= start.Cursor {
 		t.Fatal(page)
 	}

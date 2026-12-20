@@ -64,75 +64,71 @@ type Rule struct {
 	Collection string `json:"collection"`
 }
 
-func (c *Change) validate() ([]model.ItemID, error) {
+func (c *Change) validate() error {
 	if strings.TrimSpace(c.ID) == "" || len(c.ID) > 1024 || c.UpdatedAt.IsZero() || len(c.Value) > 1<<20 {
-		return nil, ErrInvalidChange
+		return ErrInvalidChange
 	}
 	if c.Deleted {
 		switch c.Kind {
 		case "reading", "bookmark", "shelf", "rule":
 			c.Value = nil
-			return nil, nil
+			return nil
 		}
-		return nil, ErrInvalidChange
+		return ErrInvalidChange
 	}
 	dec := json.NewDecoder(bytes.NewReader(c.Value))
 	dec.DisallowUnknownFields()
 	var value any
-	var ids []model.ItemID
 	switch c.Kind {
 	case "reading":
 		var r Reading
 		if dec.Decode(&r) != nil || !r.Book.valid() || string(r.Book.ID) != c.ID || (r.Last != nil && !r.Last.valid()) {
-			return nil, ErrInvalidChange
+			return ErrInvalidChange
 		}
 		switch r.Status {
 		case "", "want", "reading", "finished":
 		default:
-			return nil, ErrInvalidChange
+			return ErrInvalidChange
 		}
-		ids = append(ids, r.Book.ID)
 		value = r
 	case "bookmark":
 		var b Bookmark
 		if dec.Decode(&b) != nil || b.ID != c.ID || !b.Book.valid() || !b.valid() || b.Created.IsZero() {
-			return nil, ErrInvalidChange
+			return ErrInvalidChange
 		}
-		ids = append(ids, b.Book.ID)
 		value = b
 	case "shelf":
 		var s Shelf
 		if dec.Decode(&s) != nil || s.ID != c.ID || s.Books == nil || s.Created.IsZero() {
-			return nil, ErrInvalidChange
+			return ErrInvalidChange
 		}
 		for _, b := range s.Books {
 			if !b.valid() {
-				return nil, ErrInvalidChange
+				return ErrInvalidChange
 			}
-			ids = append(ids, b.ID)
 		}
 		value = s
 	case "rule":
 		var r Rule
 		if dec.Decode(&r) != nil || r.ID != c.ID || strings.TrimSpace(r.Name) == "" || (r.Collection != "kindle" && r.Collection != "narou" && r.Collection != "both") {
-			return nil, ErrInvalidChange
+			return ErrInvalidChange
 		}
 		for _, pattern := range []string{r.Title, r.Author} {
 			if len(pattern) > 16384 {
-				return nil, ErrInvalidChange
+				return ErrInvalidChange
 			}
 			if _, err := regexp2.Compile(pattern, regexp2.ECMAScript|regexp2.Unicode); err != nil {
-				return nil, ErrInvalidChange
+				return ErrInvalidChange
 			}
 		}
 		value = r
 	default:
-		return nil, ErrInvalidChange
+		return ErrInvalidChange
 	}
 	encoded, err := json.Marshal(value)
 	if err != nil {
-		return nil, ErrInvalidChange
+		return ErrInvalidChange
 	}
 	c.Value = encoded
-	return ids, nil
+	return nil
 }

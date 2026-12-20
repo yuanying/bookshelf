@@ -75,23 +75,9 @@ func (s *Store) Apply(ctx context.Context, changes []Change) ([]Result, error) {
 	if writer == "" {
 		return nil, ErrNoWriter
 	}
-	var ids []model.ItemID
 	for i := range changes {
-		books, err := changes[i].validate()
-		if err != nil {
+		if err := changes[i].validate(); err != nil {
 			return nil, err
-		}
-		ids = append(ids, books...)
-	}
-	if len(ids) > 0 {
-		found, err := s.index.ExistingItems(ctx, ids)
-		if err != nil {
-			return nil, err
-		}
-		for _, id := range ids {
-			if !found[id] {
-				return nil, ErrInvalidChange
-			}
 		}
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
