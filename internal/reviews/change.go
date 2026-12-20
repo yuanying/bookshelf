@@ -37,6 +37,7 @@ type Reading struct {
 	Opened   *time.Time `json:"opened,omitempty"`
 	Finished *time.Time `json:"finished,omitempty"`
 }
+
 type Bookmark struct {
 	Locator
 	Book    Brief     `json:"book"`
@@ -46,6 +47,7 @@ type Bookmark struct {
 	Excerpt string    `json:"excerpt"`
 	Created time.Time `json:"created"`
 }
+
 type Shelf struct {
 	ID      string    `json:"id"`
 	Name    string    `json:"name"`
@@ -53,6 +55,7 @@ type Shelf struct {
 	Books   []Brief   `json:"books"`
 	Created time.Time `json:"created"`
 }
+
 type Rule struct {
 	ID         string `json:"id"`
 	Name       string `json:"name"`
@@ -92,7 +95,7 @@ func (c *Change) validate() ([]model.ItemID, error) {
 		value = r
 	case "bookmark":
 		var b Bookmark
-		if dec.Decode(&b) != nil || b.ID != c.ID || !b.Book.valid() || !b.Locator.valid() || b.Created.IsZero() {
+		if dec.Decode(&b) != nil || b.ID != c.ID || !b.Book.valid() || !b.valid() || b.Created.IsZero() {
 			return nil, ErrInvalidChange
 		}
 		ids = append(ids, b.Book.ID)

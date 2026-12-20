@@ -1,6 +1,7 @@
 import { useEffect, useState } from "preact/hooks";
 import * as v from "valibot";
 import { collections, type Hit } from "./api";
+import { local, localKeys, syncLibrary } from "./library-sync";
 import { rule, type Rule } from "./rules";
 
 const locator = v.object({ cfi: v.string(), fraction: v.number(), label: v.string() });
@@ -74,147 +75,129 @@ function stored<T>(key: string, schema: v.GenericSchema<unknown, T>, fallback: T
   };
 }
 
-const shelves = stored<Shelf[]>("bookshelf.shelves.v1", v.array(shelf), []);
-const rules = stored<Rule[]>("bookshelf.rules.v1", v.array(rule), []);
-export const useRules = rules.use;
+const now = () => new Date().toISOString();
+const newID = () => crypto.randomUUID?.() ?? String(Date.now()) + Math.random().toString(36).slice(2);
+const marked = v.object({ ...bookmark.entries, book: brief });
+
+function legacy<T>(key: string, schema: v.GenericSchema<unknown, T>) {
+  try { return v.parse(schema, JSON.parse(local(key) ?? "null")); } catch { return undefined; }
+}
+
+export const librarySync = syncLibrary(entries => {
+  const readings: Record<string, Reading> = Object.create(null);
+  const shelves: Shelf[] = [];
+  const rules: Rule[] = [];
+  for (const { kind, id, value, deleted } of entries) {
+    if (deleted) continue;
+    switch (kind) {
+      case "reading": {
+        const record = v.safeParse(reading, { ...value as object, bookmarks: readings[id]?.bookmarks ?? [] });
+        if (record.success) readings[id] = record.output;
+        break;
+      }
+      case "bookmark": {
+        const mark = v.safeParse(marked, value);
+        if (!mark.success) break;
+        const { book, ...rest } = mark.output;
+        const record = readings[book.id] ??= { book, bookmarks: [] };
+        record.bookmarks.push(rest);
+        break;
+      }
+      case "shelf": {
+        const result = v.safeParse(shelf, value);
+        if (result.success) shelves.push(result.output);
+        break;
+      }
+      case "rule": {
+        const result = v.safeParse(rule, value);
+        if (result.success) rules.push(result.output);
+        break;
+      }
+    }
+  }
+  return { readings, shelves, rules };
+}, put => {
+  const migrated = now();
+  const prefix = "bookshelf.reading.";
+  for (const key of localKeys()) {
+    if (!key.startsWith(prefix)) continue;
+    const record = legacy(key, reading);
+    if (!record || key !== prefix + record.book.id) continue;
+    const { bookmarks, ...state } = record;
+    put("reading", state.book.id, state, [state.opened, state.finished].filter(Boolean).sort().at(-1) || migrated);
+    for (const mark of bookmarks) put("bookmark", mark.id, { ...mark, book: state.book }, mark.created || migrated);
+  }
+  for (const item of legacy("bookshelf.shelves.v1", v.array(shelf)) ?? []) put("shelf", item.id, item, item.created || migrated);
+  for (const item of legacy("bookshelf.rules.v1", v.array(rule)) ?? []) put("rule", item.id, item, migrated);
+});
+
+export function useLibrary(): Library { return librarySync.use(); }
+export function useRules() { return librarySync.use().rules; }
 
 export function saveRule(fields: Omit<Rule, "id">, id: string = newID()) {
-  const next = { ...fields, id };
-  const list = rules.get();
-  rules.set(list.some(item => item.id === id)
-    ? list.map(item => item.id === id ? next : item)
-    : [...list, next]);
+  librarySync.put("rule", id, { ...fields, id });
   return id;
 }
 
 export function deleteRule(id: string) {
-  rules.set(rules.get().filter(item => item.id !== id));
+  librarySync.put("rule", id);
 }
 
-const prefix = "bookshelf.reading.";
-const readings: Record<string, Reading> = Object.create(null);
-
-function restore(key: string, value: string | null) {
-  const id = key.slice(prefix.length);
-  try {
-    const record = value && v.parse(reading, JSON.parse(value));
-    if (record && record.book.id === id) readings[id] = record;
-    else delete readings[id];
-  } catch {
-    delete readings[id];
-  }
+function changeReading(book: Brief, fields: Partial<Omit<Reading, "book" | "bookmarks">>) {
+  const { bookmarks, ...state } = librarySync.get().readings[book.id] ?? {};
+  librarySync.put("reading", book.id, { ...state, book, ...fields });
 }
 
-try {
-  for (const key of Object.keys(localStorage)) {
-    if (key.startsWith(prefix)) restore(key, localStorage.getItem(key));
-  }
-} catch {
-  // Storage can be disabled even for same-origin pages.
-}
-addEventListener("storage", event => {
-  if (!event.key?.startsWith(prefix)) return;
-  restore(event.key, event.newValue);
-  dispatchEvent(new Event("bookshelf:reading"));
-});
-
-export function useLibrary(): Library {
-  const [, refresh] = useState(0);
-  useEffect(() => {
-    const update = () => refresh(n => n + 1);
-    addEventListener("bookshelf:reading", update);
-    return () => removeEventListener("bookshelf:reading", update);
-  }, []);
-  return { readings, shelves: shelves.use() };
-}
-
-function changeReading(book: Brief | string, edit: (record: Reading) => void) {
-  const brief = typeof book === "string" ? readings[book]?.book : book;
-  if (!brief) return;
-  const id = brief.id;
-  const record: Reading = readings[id] ? structuredClone(readings[id]) : { book: brief, bookmarks: [] };
-  record.book = brief;
-  edit(record);
-  readings[id] = record;
-  try {
-    localStorage.setItem(prefix + id, JSON.stringify(record));
-  } catch {
-    // Keep reading in memory when storage is full.
-  }
-  dispatchEvent(new Event("bookshelf:reading"));
-}
-
-function changeShelves(edit: (draft: Shelf[]) => void) {
-  const draft = structuredClone(shelves.get());
-  edit(draft);
-  shelves.set(draft);
-}
-
-const now = () => new Date().toISOString();
-const newID = () => crypto.randomUUID?.() ?? String(Date.now()) + Math.random().toString(36).slice(2);
-
-/** Opening a book puts it on the "reading" pile unless the owner already finished it. */
 export function opened(book: Brief) {
-  changeReading(book, record => {
-    record.opened = now();
-    if (record.status !== "finished") record.status = "reading";
-  });
+  const finished = librarySync.get().readings[book.id]?.status === "finished";
+  changeReading(book, { opened: now(), status: finished ? "finished" : "reading" });
 }
 
 export function moved(book: Brief, last: Locator) {
-  changeReading(book, record => { record.last = last; });
+  changeReading(book, { last });
 }
 
 export function setStatus(book: Brief, status: Status | undefined) {
-  changeReading(book, record => {
-    record.status = status;
-    record.finished = status === "finished" ? now() : undefined;
-  });
+  changeReading(book, { status, finished: status === "finished" ? now() : undefined });
 }
 
 export function addBookmark(book: Brief, at: Locator, excerpt: string) {
   const mark: Bookmark = { ...at, id: newID(), name: at.label, note: "", excerpt, created: now() };
-  changeReading(book, record => { record.bookmarks.push(mark); });
+  librarySync.put("bookmark", mark.id, { book, ...mark });
   return mark;
 }
 
 export function editBookmark(bookID: string, id: string, fields: Partial<Pick<Bookmark, "name" | "note">>) {
-  changeReading(bookID, record => {
-    const mark = record.bookmarks.find(mark => mark.id === id);
-    if (mark) Object.assign(mark, fields);
-  });
+  const record = librarySync.get().readings[bookID];
+  const mark = record?.bookmarks.find(mark => mark.id === id);
+  if (mark) librarySync.put("bookmark", id, { book: record.book, ...mark, ...fields });
 }
 
 export function removeBookmark(bookID: string, id: string) {
-  changeReading(bookID, record => {
-    record.bookmarks = record.bookmarks.filter(mark => mark.id !== id);
-  });
+  if (librarySync.get().readings[bookID]?.bookmarks.some(mark => mark.id === id)) librarySync.put("bookmark", id);
 }
 
 export function createShelf(name: string) {
   const created: Shelf = { id: newID(), name, note: "", books: [], created: now() };
-  changeShelves(draft => { draft.push(created); });
+  librarySync.put("shelf", created.id, created);
   return created;
 }
 
 export function editShelf(id: string, fields: Partial<Pick<Shelf, "name" | "note">>) {
-  changeShelves(draft => {
-    const target = draft.find(shelf => shelf.id === id);
-    if (target) Object.assign(target, fields);
-  });
+  const target = librarySync.get().shelves.find(item => item.id === id);
+  if (target) librarySync.put("shelf", id, { ...target, ...fields });
 }
 
 export function deleteShelf(id: string) {
-  shelves.set(shelves.get().filter(shelf => shelf.id !== id));
+  librarySync.put("shelf", id);
 }
 
 export function toggleShelfBook(id: string, book: Brief) {
-  changeShelves(draft => {
-    const target = draft.find(shelf => shelf.id === id);
-    if (!target) return;
-    const without = target.books.filter(other => other.id !== book.id);
-    target.books = without.length === target.books.length ? [...without, book] : without;
-  });
+  const target = librarySync.get().shelves.find(item => item.id === id);
+  if (!target) return;
+  const without = target.books.filter(other => other.id !== book.id);
+  const books = without.length === target.books.length ? [...without, book] : without;
+  librarySync.put("shelf", id, { ...target, books });
 }
 
 const readerPrefs = v.object({

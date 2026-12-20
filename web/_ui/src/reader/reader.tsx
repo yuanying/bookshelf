@@ -1,3 +1,4 @@
+import { SyncStatus } from "../sync-status";
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { View } from "foliate-js/view.js";
 import * as CFI from "foliate-js/epubcfi.js";
@@ -281,6 +282,7 @@ function Book({ book, url, at }: { book: Item; url: string; at: string | null })
           <strong>{plainTitle(book.title)}</strong>
           <span>{story ? book.authors?.join("、") || "匿名" : place?.label}</span>
         </a>
+        <SyncStatus />
         <nav className="reader-tools" aria-label="読書の道具">
           {(Object.keys(panels) as Panel[]).map(name => (
             <button key={name} className="icon-button" aria-pressed={panel === name} aria-label={panels[name]} title={panels[name]}

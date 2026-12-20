@@ -86,7 +86,11 @@ func TestFutureEditUsesServerTime(t *testing.T) {
 
 func TestInvalidLibraryChangeIsBadRequest(t *testing.T) {
 	h := libraryAPI(t)
-	for _, body := range []string{strings.Replace(oldRule, `"title":""`, `"title":"["`, 1), strings.Replace(oldRule, `"id":"a"`, `"writer_id":"bob"`, 1), `{"kind":"reading","id":"missing","updated_at":"2024-01-01T00:00:00Z","value":{"book":{"id":"missing","collection":"kindle","title":"x","authors":[]}}}`} {
+	for _, body := range []string{
+		strings.Replace(oldRule, `"title":""`, `"title":"["`, 1),
+		strings.Replace(oldRule, `"id":"a"`, `"id":"a","writer_id":"bob"`, 1),
+		`{"kind":"reading","id":"missing","updated_at":"2024-01-01T00:00:00Z","value":{"book":{"id":"missing","collection":"kindle","title":"x","authors":[]}}}`,
+	} {
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, httptest.NewRequest("POST", "/api/library/changes", strings.NewReader("["+body+"]")))
 		if w.Code != 400 {

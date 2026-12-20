@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/url"
 	"strconv"
 
 	"github.com/yuanying/bookshelf/internal/reviews"
@@ -24,7 +25,7 @@ func registerLibrary(mux *http.ServeMux, store *reviews.Store) {
 		respond(w, page, err)
 	})
 	mux.HandleFunc("POST /api/library/changes", func(w http.ResponseWriter, r *http.Request) {
-		if expected := r.Header.Get("X-Library-Writer"); expected != "" && expected != string(reviews.Writer(r.Context())) {
+		if expected, err := url.PathUnescape(r.Header.Get("X-Library-Writer")); err != nil || (expected != "" && expected != string(reviews.Writer(r.Context()))) {
 			respond(w, nil, reviews.ErrNoWriter)
 			return
 		}
