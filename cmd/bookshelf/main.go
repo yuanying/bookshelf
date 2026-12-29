@@ -154,6 +154,9 @@ func newHandlerWithBackup(idx *catalog.Index, store *reviews.Store, protect prot
 		registerDownloads(files, idx, prefix)
 		mux.Handle("/files/", protect.files(files))
 	}
+	if protect.author != nil && idx.Works.Lookup != nil {
+		mux.Handle("/notices/", protect.author(noticeHandler(store)))
+	}
 	if protect.mcp != nil {
 		mux.Handle("/mcp", protect.mcp(study.NewHandler(idx, store, prefix)))
 	}

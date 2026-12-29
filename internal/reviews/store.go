@@ -41,11 +41,9 @@ type Store struct {
 
 	// CheckVersion checks delivery, and, for a nonempty quote, that it is from the body.
 	CheckVersion func(ctx context.Context, id model.ItemID, version int, quote string) bool
-	// RecordChange queues a notice in the same transaction as a review or score change.
-	RecordChange func(context.Context, *sql.Tx, model.ItemID) error
 }
 
-const schema = workSchema + librarySchema + `
+const schema = workSchema + noticeSchema + librarySchema + `
 CREATE TABLE IF NOT EXISTS reviews (
  item_id TEXT NOT NULL,
  writer_id TEXT NOT NULL,
