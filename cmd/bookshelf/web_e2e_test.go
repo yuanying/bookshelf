@@ -95,6 +95,10 @@ func TestWebE2E(t *testing.T) {
 	mux := http.NewServeMux()
 	mux.Handle("/", shelfHandler(idx, store, protection{web: asOwner, files: asOwner}, "", nil, shelf))
 	if synthetic {
+		mux.HandleFunc("POST /demo/reply/{id}", func(w http.ResponseWriter, r *http.Request) {
+			ctx := reviews.WithWriter(audience.WithViewer(r.Context(), "b"), "b")
+			workUpdated(w, store.Reply(ctx, works.ID("b", testFolder), r.PathValue("id"), "潮が満ちるまでの短い手紙です。"))
+		})
 		mux.HandleFunc("POST /demo/publish", func(w http.ResponseWriter, r *http.Request) {
 			version, _, err := shelf.Publish(audience.WithViewer(r.Context(), "b"), testFolder, revision)
 			respond(w, version.Number, err)
