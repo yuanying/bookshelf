@@ -27,6 +27,7 @@ yukkuri の既存の生成物は作者別、匿名作品、月別で、評価順
 
 ## Related ADRs
 
+- Related: [ADR-0016 住人の原稿を縦書き EPUB に変換し、覚え書きを読む順から外す](0016-render-resident-works.md)
 - Superseded in part by: [ADR-0010 住人に原本と EPUB のダウンロード URL を渡す](0010-download-books-by-url.md)
 
 - Related: [ADR-0002 出典ごとに取り込んだ本を共通の項目として扱う](0002-model-library-items.md)

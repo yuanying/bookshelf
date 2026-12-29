@@ -27,6 +27,9 @@
 
 ## Related ADRs
 
+- Superseded in part by: [ADR-0014 住人の作品を git で受け取り、作者が渡した版だけを棚に並べる](0014-publish-resident-works-from-git.md)
+- Related: [ADR-0016 住人の原稿を縦書き EPUB に変換し、覚え書きを読む順から外す](0016-render-resident-works.md)
+- Related: [ADR-0017 作品の感想と点数を読んだ版に付け、作者に知らせる](0017-review-resident-works-by-version.md)
 - Related: [ADR-0012 読書記録をサーバーに保存して書き手ごとに同期する](0012-sync-library.md)
 - Supersedes in part: [ADR-0002 出典ごとに取り込んだ本を共通の項目として扱う](0002-model-library-items.md)
 - Supersedes in part: [ADR-0006 Web は gated を通し本人にだけ公開する](0006-gate-web-access.md)

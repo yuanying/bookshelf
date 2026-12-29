@@ -23,6 +23,8 @@
 
 ## Related ADRs
 
+- Related: [ADR-0015 住人の作品を見せる相手を一か所で判定する](0015-limit-who-sees-resident-works.md)
+- Related: [ADR-0017 作品の感想と点数を読んだ版に付け、作者に知らせる](0017-review-resident-works-by-version.md)
 - Related: [ADR-0009 小説を本棚のブラウザ画面で読む](0009-read-novels-in-the-browser.md)
 - Related: [ADR-0011 コレクションの規則をシリーズの自動推定より優先する](0011-prefer-collection-rules.md)
 

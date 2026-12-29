@@ -43,6 +43,7 @@ ASIN の重複が発生または解消すると、ASIN とファイル内容の�
 
 ## Related ADRs
 
+- Superseded in part by: [ADR-0014 住人の作品を git で受け取り、作者が渡した版だけを棚に並べる](0014-publish-resident-works-from-git.md)
 - Superseded in part by: [ADR-0009 小説を本棚のブラウザ画面で読む](0009-read-novels-in-the-browser.md)
 
 - Related: [ADR-0003 メタデータを検索し NFS の索引を定期更新する](0003-index-item-metadata.md)
