@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/yuanying/bookshelf/internal/backup"
 	"github.com/yuanying/bookshelf/internal/catalog"
 	"github.com/yuanying/bookshelf/internal/reviews"
 	"github.com/yuanying/bookshelf/internal/study"
@@ -27,6 +28,7 @@ func main() {
 	books := flag.String("books", cmp.Or(os.Getenv("BOOKSHELF_BOOKS"), "/books"), "read-only books root")
 	index := flag.String("index", cmp.Or(os.Getenv("BOOKSHELF_INDEX"), "bookshelf-index.db"), "SQLite index file outside the books root")
 	reviewFile := flag.String("reviews", cmp.Or(os.Getenv("BOOKSHELF_REVIEWS"), "bookshelf-reviews.db"), "persistent SQLite reviews file outside the books root")
+	backupDir := flag.String("backup", os.Getenv("BOOKSHELF_BACKUP"), "daily backup directory outside the books root (disabled if empty)")
 	writers := flag.String("gated-writers", os.Getenv("BOOKSHELF_GATED_WRITERS"), "comma-separated gated subject=writer mappings")
 	mcpSubject := flag.String("mcp-subject", os.Getenv("BOOKSHELF_MCP_SUBJECT"), "allowed relay ServiceAccount username (MCP disabled if empty)")
 	publicURL := flag.String("public-url", os.Getenv("BOOKSHELF_PUBLIC_URL"), "public HTTPS origin for MCP download links")
@@ -64,9 +66,12 @@ func main() {
 		}
 	}()
 
+	daily := backup.New(*books, *backupDir, store.Snapshot)
+	go daily.Serve()
+
 	server := &http.Server{
 		Addr:              *listen,
-		Handler:           newHandler(idx, store, protect, prefix),
+		Handler:           newHandlerWithBackup(idx, store, protect, prefix, daily),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 	log.Printf("bookshelf %s listening on %s", version, *listen)
@@ -122,12 +127,16 @@ func filesPrefix(raw string) (string, error) {
 }
 
 func newHandler(idx *catalog.Index, store *reviews.Store, protect protection, prefix string) http.Handler {
+	return newHandlerWithBackup(idx, store, protect, prefix, nil)
+}
+
+func newHandlerWithBackup(idx *catalog.Index, store *reviews.Store, protect protection, prefix string, daily *backup.Daily) http.Handler {
 	mux := http.NewServeMux()
 	if protect.web == nil {
 		mux.HandleFunc("/api/", unauthorized)
 	} else {
 		api := http.NewServeMux()
-		registerCatalog(api, idx)
+		registerCatalog(api, idx, daily)
 		registerText(api, idx)
 		registerReading(api, idx)
 		registerReviews(api, store)

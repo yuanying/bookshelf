@@ -21,6 +21,18 @@ make build
 
 `-reviews` は感想と読書記録、手動のコレクション、規則を保存する SQLite ファイルです。既定は `bookshelf-reviews.db` で、環境変数は `BOOKSHELF_REVIEWS` です。索引とは別のファイルを本棚の外の永続領域に置き、バックアップしてください。原本からこれらの記録は復元できません。
 
+### 感想と読書記録の日次バックアップ
+
+`-backup`（環境変数 `BOOKSHELF_BACKUP`）に、本の原本やリポジトリとは別の専用ディレクトリを指定します。親ディレクトリは事前に用意してください。空なら無効です。書き込む本棚は 1 プロセスに限り、ローカルの一時領域にもデータベースのコピーを置ける空きを確保してください。
+
+毎日 06:00 UTC に SQLite の `VACUUM INTO` でコピーを作り、`PRAGMA integrity_check` で確認してから保存先に転送します。転送後に `reviews-YYYY-MM-DD.db`（UTC、権限 0600）に改名し、新しい順に 14 日分を残します。起動時に時刻を過ぎていても当日分がなければ作ります。失敗するとログと本棚のホームに理由が出ます（`GET /api/search` の `backup_error`）。当日中は 30 分おきに再試行します。
+
+戻すときは、コピー後の変更が失われることに注意してください。
+
+1. 本棚を停止し、`-reviews` のファイルと、同名に `-wal`、`-shm`、`-journal` を付けたファイルがあれば一緒に別の場所へ退避します。
+2. 戻したい日付のファイルだけを永続領域の `-reviews` のパスへコピーします。所有者を本棚の実行ユーザー、権限を 0600 にします。バックアップ自体は直接開きません。
+3. 復元先で `sqlite3 -readonly <復元先> 'PRAGMA integrity_check;'` が `ok` を返すことを確認してから本棚を起動し、感想と読書記録を確認します。
+
 ## Web の認証
 
 `books.fraction.jp` の gated Ingress で Web の利用を `github:yuanying` だけに許可し、本棚にも `BOOKSHELF_GATED_WRITERS=github:yuanying=yuanying` を設定します。`-gated-writers` を指定すると環境変数より優先します。値は `sub=書き手ID` の対応をカンマで区切ったものです。
