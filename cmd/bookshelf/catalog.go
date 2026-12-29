@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"strconv"
 
+	"github.com/yuanying/bookshelf/internal/backup"
 	"github.com/yuanying/bookshelf/internal/catalog"
 	"github.com/yuanying/bookshelf/internal/download"
 	"github.com/yuanying/bookshelf/internal/model"
@@ -16,7 +17,7 @@ import (
 	"github.com/yuanying/bookshelf/internal/text"
 )
 
-func registerCatalog(mux *http.ServeMux, idx *catalog.Index) {
+func registerCatalog(mux *http.ServeMux, idx *catalog.Index, daily *backup.Daily) {
 	books := download.Catalog{Index: idx, Prefix: "/files"}
 	mux.HandleFunc("GET /api/search", func(w http.ResponseWriter, r *http.Request) {
 		p, err := searchParams(r.URL.RawQuery)
@@ -25,14 +26,15 @@ func registerCatalog(mux *http.ServeMux, idx *catalog.Index) {
 			return
 		}
 		page, err := books.Search(r.Context(), p)
-		if err != nil || p.Collection != model.CollectionYukkuri {
-			respond(w, page, err)
-			return
+		var warning string
+		if p.Collection == model.CollectionYukkuri {
+			warning = idx.YukkuriError()
 		}
 		respond(w, struct {
 			download.Page
 			YukkuriError string `json:"yukkuri_error,omitempty"`
-		}{page, idx.YukkuriError()}, nil)
+			BackupError  string `json:"backup_error,omitempty"`
+		}{page, warning, daily.Warning()}, err)
 	})
 	mux.HandleFunc("GET /api/items/{id}", func(w http.ResponseWriter, r *http.Request) {
 		item, err := books.GetItem(r.Context(), model.ItemID(r.PathValue("id")))
