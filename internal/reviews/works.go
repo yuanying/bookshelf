@@ -168,7 +168,11 @@ func (s *Store) DeleteWorkReview(ctx context.Context, id model.ItemID, rid strin
 	}
 	// A git restore can leave the review without its version. The owner
 	// can still remove it while the work itself is visible.
-	return requireReview(s.db.ExecContext(ctx, `DELETE FROM work_reviews WHERE item_id=? AND id=?`, id, rid))
+	err := requireReview(s.db.ExecContext(ctx, `DELETE FROM work_reviews WHERE item_id=? AND id=?`, id, rid))
+	if err == nil {
+		s.signalNotices()
+	}
+	return err
 }
 
 // Reply replaces the author's single reply. An empty string removes it.
@@ -209,8 +213,7 @@ func (s *Store) SetScore(ctx context.Context, id model.ItemID, v int, score *int
 		return fs.ErrNotExist
 	}
 	if score == nil {
-		_, err := s.db.ExecContext(ctx, `DELETE FROM work_scores WHERE item_id=? AND version=?`, id, v)
-		return err
+		return s.noticeDeleted(s.db.ExecContext(ctx, `DELETE FROM work_scores WHERE item_id=? AND version=?`, id, v))
 	}
 	if *score < 0 || *score > 100 {
 		return ErrInvalidBody
@@ -242,5 +245,11 @@ func (s *Store) changeWork(ctx context.Context, id model.ItemID, review string, 
 			return err
 		}
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	if n > 0 {
+		s.signalNotices()
+	}
+	return nil
 }

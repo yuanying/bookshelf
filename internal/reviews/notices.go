@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"io/fs"
 	"strings"
@@ -26,7 +27,7 @@ CREATE TABLE IF NOT EXISTS notice_changes (
  changed_ns INTEGER NOT NULL,
  UNIQUE(item_id, review, score_version)
 );
-CREATE INDEX IF NOT EXISTS notices_by_author ON notice_changes(author,seq);
+CREATE INDEX IF NOT EXISTS notices_by_author ON notice_changes(author,item_id,seq);
 CREATE TRIGGER IF NOT EXISTS forget_review AFTER DELETE ON work_reviews BEGIN
  DELETE FROM notice_changes WHERE item_id=old.item_id AND review=old.id;
 END;
@@ -35,10 +36,9 @@ CREATE TRIGGER IF NOT EXISTS forget_score AFTER DELETE ON work_scores BEGIN
 END;
 CREATE TABLE IF NOT EXISTS notice_receipts (
  author TEXT NOT NULL,
- through_seq INTEGER NOT NULL,
- slots INTEGER NOT NULL,
+ sequences TEXT NOT NULL,
  id TEXT NOT NULL UNIQUE,
- PRIMARY KEY(author,through_seq,slots)
+ PRIMARY KEY(author,sequences)
 );
 `
 
@@ -52,10 +52,12 @@ func (s *Store) RecordChange(ctx context.Context, tx *sql.Tx, author model.Write
 }
 
 type Notice struct {
-	ID      string       `json:"id"`
-	Time    time.Time    `json:"time"`
-	Works   []NoticeWork `json:"works"`
-	Through int64        `json:"-"`
+	ID      string          `json:"id"`
+	Time    time.Time       `json:"time"`
+	Works   []NoticeWork    `json:"works"`
+	Through int64           `json:"-"`
+	Changed <-chan struct{} `json:"-"`
+	Due     time.Time       `json:"-"`
 }
 
 type NoticeWork struct {
@@ -68,52 +70,68 @@ type NoticeWork struct {
 // WaitingForFirstNotice marks a live connection that started without a backlog.
 const WaitingForFirstNotice = -1
 
-// NextNotice returns a zero notice when idle. Pass 0 on connect to receive
-// the backlog immediately, then the last Through or WaitingForFirstNotice.
+// Closing the previous channel wakes all streams, including readers that
+// have checked the database but have not entered their select yet.
+func (s *Store) signalNotices() {
+	s.noticeMu.Lock()
+	defer s.noticeMu.Unlock()
+	close(s.changed)
+	s.changed = make(chan struct{})
+}
+
+func (s *Store) noticeDeleted(result sql.Result, err error) error {
+	if err != nil {
+		return err
+	}
+	n, err := result.RowsAffected()
+	if n > 0 {
+		s.signalNotices()
+	}
+	return err
+}
+
+// NextNotice subscribes before reading. Wait for Changed or Due (if set)
+// before checking again. Pass 0 on connect to get the backlog immediately.
 func (s *Store) NextNotice(ctx context.Context, after int64) (Notice, error) {
+	s.noticeMu.Lock()
+	idle := Notice{Changed: s.changed}
+	s.noticeMu.Unlock()
 	author := audience.Viewer(ctx)
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return Notice{}, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	var n Notice
-	var first sql.NullInt64
-	var changed int64
-	var slots int
-	err = tx.QueryRowContext(ctx, `SELECT coalesce(max(seq),0),count(*),min(first_ns),coalesce(max(changed_ns),0) FROM notice_changes WHERE author=?`, author).Scan(&n.Through, &slots, &first, &changed)
-	if err != nil || slots == 0 || n.Through <= after {
-		return Notice{}, err
+
+	n, seqs, err := s.pendingNotice(ctx, tx, author)
+	if err != nil || len(seqs) == 0 || n.Through <= after {
+		return idle, err
 	}
-	n.Time = time.Unix(0, changed).UTC()
-	if after != 0 && first.Valid && time.Since(n.Time) < time.Minute && time.Since(time.Unix(0, first.Int64)) < 5*time.Minute {
-		return Notice{}, nil
+	if after != 0 && time.Now().Before(n.Due) {
+		idle.Due = n.Due
+		return idle, nil
 	}
-	n.Works, err = pendingWorks(ctx, tx, author)
+	n.Changed = idle.Changed
+	// Only these immutable sequence numbers may be acknowledged. A missing
+	// work can return later, and editing a review replaces its sequence.
+	data, err := json.Marshal(seqs)
 	if err != nil {
 		return Notice{}, err
 	}
-	// Never allow a receipt to cover something we cannot show. Notice
-	// authorization uses only the work state, never the sharing database.
-	for _, w := range n.Works {
-		if !s.index.Works.CanSee(ctx, w.ItemID, audience.Notice) {
-			return Notice{}, nil
-		}
-	}
-	// With a fixed high-water mark the set can only shrink (deletion or
-	// partial ack). Its size distinguishes those snapshots on reconnect.
-	err = tx.QueryRowContext(ctx, `SELECT id FROM notice_receipts WHERE author=? AND through_seq=? AND slots=?`, author, n.Through, slots).Scan(&n.ID)
+	key := string(data)
+	err = tx.QueryRowContext(ctx, `SELECT id FROM notice_receipts WHERE author=? AND sequences=?`, author, key).Scan(&n.ID)
 	if errors.Is(err, sql.ErrNoRows) {
 		n.ID = rand.Text()
-		_, err = tx.ExecContext(ctx, `INSERT INTO notice_receipts(author,through_seq,slots,id) VALUES(?,?,?,?)`, author, n.Through, slots, n.ID)
+		_, err = tx.ExecContext(ctx, `INSERT INTO notice_receipts(author,sequences,id) VALUES(?,?,?)`, author, key, n.ID)
 	}
 	if err != nil {
 		return Notice{}, err
 	}
-	if first.Valid {
-		if _, err := tx.ExecContext(ctx, `UPDATE notice_changes SET first_ns=NULL WHERE author=? AND first_ns IS NOT NULL`, author); err != nil {
+	if !n.Due.IsZero() {
+		if _, err := tx.ExecContext(ctx, `UPDATE notice_changes SET first_ns=NULL WHERE seq IN (SELECT value FROM json_each(?))`, key); err != nil {
 			return Notice{}, err
 		}
+		n.Due = time.Time{}
 	}
 	if err := tx.Commit(); err != nil {
 		return Notice{}, err
@@ -124,22 +142,63 @@ func (s *Store) NextNotice(ctx context.Context, after int64) (Notice, error) {
 	return n, nil
 }
 
-func pendingWorks(ctx context.Context, tx *sql.Tx, author model.WriterID) ([]NoticeWork, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT item_id,sum(review<>''),max(score_version>0)
- FROM notice_changes WHERE author=? GROUP BY item_id ORDER BY item_id`, author)
+func (s *Store) pendingNotice(ctx context.Context, tx *sql.Tx, author model.WriterID) (Notice, []int64, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT item_id,seq,review<>'',first_ns,changed_ns
+ FROM notice_changes WHERE author=? ORDER BY item_id,seq`, author)
 	if err != nil {
-		return nil, err
+		return Notice{}, nil, err
 	}
 	defer func() { _ = rows.Close() }()
-	var works []NoticeWork
+	var n Notice
+	var seqs []int64
+	var previous model.ItemID
+	var visible bool
+	var first time.Time
 	for rows.Next() {
-		var w NoticeWork
-		if err := rows.Scan(&w.ItemID, &w.Reviews, &w.ScoreChanged); err != nil {
-			return nil, err
+		var id model.ItemID
+		var seq, changed int64
+		var review bool
+		var start sql.NullInt64
+		if err := rows.Scan(&id, &seq, &review, &start, &changed); err != nil {
+			return Notice{}, nil, err
 		}
-		works = append(works, w)
+		if id != previous {
+			previous = id
+			// A restore may permanently remove one work. A transient lookup
+			// failure instead ends the stream so the receiver retries the batch.
+			visible, err = s.index.Works.Check(ctx, id, audience.Notice)
+			if err != nil && !errors.Is(err, fs.ErrNotExist) {
+				return Notice{}, nil, err
+			}
+			if visible {
+				n.Works = append(n.Works, NoticeWork{ItemID: id})
+			}
+		}
+		if !visible {
+			continue
+		}
+		w := &n.Works[len(n.Works)-1]
+		if review {
+			w.Reviews++
+		} else {
+			w.ScoreChanged = true
+		}
+		seqs = append(seqs, seq)
+		n.Through = max(n.Through, seq)
+		if t := time.Unix(0, changed).UTC(); t.After(n.Time) {
+			n.Time = t
+		}
+		if t := time.Unix(0, start.Int64); start.Valid && (first.IsZero() || t.Before(first)) {
+			first = t
+		}
 	}
-	return works, rows.Err()
+	if !first.IsZero() {
+		n.Due = n.Time.Add(time.Minute)
+		if limit := first.Add(5 * time.Minute); limit.Before(n.Due) {
+			n.Due = limit
+		}
+	}
+	return n, seqs, rows.Err()
 }
 
 func (s *Store) noticeTitle(ctx context.Context, id model.ItemID) string {
@@ -152,14 +211,13 @@ func (s *Store) noticeTitle(ctx context.Context, id model.ItemID) string {
 // Keep issued IDs so retrying an ack succeeds even after newer acks.
 func (s *Store) AckNotice(ctx context.Context, id string) error {
 	author := audience.Viewer(ctx)
-	var through int64
-	err := s.db.QueryRowContext(ctx, `SELECT through_seq FROM notice_receipts WHERE author=? AND id=?`, author, id).Scan(&through)
+	var sequences string
+	err := s.db.QueryRowContext(ctx, `SELECT sequences FROM notice_receipts WHERE author=? AND id=?`, author, id).Scan(&sequences)
 	if errors.Is(err, sql.ErrNoRows) {
 		return fs.ErrNotExist
 	}
 	if err != nil {
 		return err
 	}
-	_, err = s.db.ExecContext(ctx, `DELETE FROM notice_changes WHERE author=? AND seq<=?`, author, through)
-	return err
+	return s.noticeDeleted(s.db.ExecContext(ctx, `DELETE FROM notice_changes WHERE author=? AND seq IN (SELECT value FROM json_each(?))`, author, sequences))
 }

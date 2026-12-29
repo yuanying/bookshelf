@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io/fs"
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
@@ -29,6 +30,63 @@ func noticeStore(t *testing.T, dir string) (*catalog.Index, *reviews.Store) {
 	}}
 	s.CheckVersion = func(context.Context, model.ItemID, int, string) bool { return true }
 	return idx, s
+}
+
+func TestMissingWorkDoesNotBlockOtherNoticesOrGetAcknowledged(t *testing.T) {
+	idx, s := noticeStore(t, t.TempDir())
+	owner, a := workReader(t, audience.Owner), workReader(t, "a")
+	for _, id := range []model.ItemID{"works:a:missing", "works:a:available"} {
+		if _, err := s.AddWorkReview(owner, id, 1, "test", "", ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	lookup := idx.Works.Lookup
+	failure := fs.ErrPermission
+	idx.Works.Lookup = func(ctx context.Context, id model.ItemID) (audience.Work, error) {
+		if id == "works:a:missing" {
+			return audience.Work{}, failure
+		}
+		return lookup(ctx, id)
+	}
+	if n, _ := s.NextNotice(a, 0); n.ID != "" {
+		t.Fatalf("partial delivery during outage: %+v", n)
+	}
+	failure = fs.ErrNotExist
+	n, err := s.NextNotice(a, 0)
+	if err != nil || len(n.Works) != 1 || n.Works[0].Title != "available" {
+		t.Fatal(n, err)
+	}
+	if err := s.AckNotice(a, n.ID); err != nil {
+		t.Fatal(err)
+	}
+	idx.Works.Lookup = lookup
+	restored, err := s.NextNotice(a, 0)
+	if err != nil || len(restored.Works) != 1 || restored.Works[0].Title != "missing" {
+		t.Fatal(restored, err)
+	}
+}
+
+func TestChangeBetweenCheckingAndWaitingWakesBothReaders(t *testing.T) {
+	_, s := noticeStore(t, t.TempDir())
+	a := workReader(t, "a")
+	first, err := s.NextNotice(a, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := s.NextNotice(a, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.AddWorkReview(workReader(t, audience.Owner), "works:a:one", 1, "test", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range []reviews.Notice{first, second} {
+		select {
+		case <-n.Changed:
+		default:
+			t.Fatal("lost change before wait")
+		}
+	}
 }
 
 func TestNoticeReplayAndLateAckPreserveNewEdits(t *testing.T) {

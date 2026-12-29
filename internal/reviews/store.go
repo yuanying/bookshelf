@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -39,6 +40,9 @@ type Store struct {
 	db    *sql.DB
 	index *catalog.Index
 
+	noticeMu sync.Mutex
+	changed  chan struct{}
+
 	// CheckVersion checks delivery, and, for a nonempty quote, that it is from the body.
 	CheckVersion func(ctx context.Context, id model.ItemID, version int, quote string) bool
 }
@@ -60,10 +64,14 @@ func Open(books, filename string, index *catalog.Index) (*Store, error) {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1)
-	return &Store{db: db, index: index}, nil
+	return &Store{db: db, index: index, changed: make(chan struct{})}, nil
 }
 
-func (s *Store) Close() error { return s.db.Close() }
+func (s *Store) Close() error {
+	err := s.db.Close()
+	s.signalNotices()
+	return err
+}
 
 func (s *Store) Put(ctx context.Context, id model.ItemID, body string) (model.Review, error) {
 	writer := Writer(ctx)

@@ -41,45 +41,73 @@ func streamNotices(w http.ResponseWriter, r *http.Request, store *reviews.Store)
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Accel-Buffering", "no")
-	tick := time.NewTicker(5 * time.Second)
-	defer tick.Stop()
+	// A comment keeps idle connections alive without touching reviews.db.
+	const keepAlive = 30 * time.Second
+	heartbeat := time.NewTicker(keepAlive)
+	defer heartbeat.Stop()
 	var after int64
-	var lastWrite time.Time
 	for {
 		n, err := store.NextNotice(ctx, after)
 		if err != nil {
-			if lastWrite.IsZero() {
+			if after == 0 {
 				respond(w, nil, err)
 			}
 			return
 		}
-		if n.ID != "" || time.Since(lastWrite) >= 15*time.Second {
-			_ = control.SetWriteDeadline(time.Now().Add(10 * time.Second))
-			if n.ID != "" {
-				data, err := json.Marshal(n)
-				if err != nil {
-					return
-				}
-				if _, err := fmt.Fprintf(w, "id: %s\ndata: %s\n\n", n.ID, data); err != nil {
-					return
-				}
-				after = n.Through
-			} else if _, err := fmt.Fprint(w, ":\n\n"); err != nil {
+		if n.ID != "" || after == 0 {
+			if err := writeNotice(w, control, n); err != nil {
 				return
 			}
-			if err := control.Flush(); err != nil {
-				return
+			heartbeat.Reset(keepAlive)
+			after = n.Through
+			if after == 0 {
+				after = reviews.WaitingForFirstNotice
 			}
-			_ = control.SetWriteDeadline(time.Time{})
-			lastWrite = time.Now()
 		}
-		if after == 0 {
-			after = reviews.WaitingForFirstNotice
-		}
-		select {
-		case <-ctx.Done():
+		if !waitForNotice(r, w, control, n, heartbeat.C) {
 			return
-		case <-tick.C:
 		}
 	}
+}
+
+func waitForNotice(r *http.Request, w http.ResponseWriter, control *http.ResponseController, n reviews.Notice, heartbeat <-chan time.Time) bool {
+	var due <-chan time.Time
+	if !n.Due.IsZero() {
+		timer := time.NewTimer(time.Until(n.Due))
+		defer timer.Stop()
+		due = timer.C
+	}
+	for {
+		select {
+		case <-r.Context().Done():
+			return false
+		case <-n.Changed:
+			return true
+		case <-due:
+			return true
+		case <-heartbeat:
+			if err := writeNotice(w, control, reviews.Notice{}); err != nil {
+				return false
+			}
+		}
+	}
+}
+
+func writeNotice(w http.ResponseWriter, control *http.ResponseController, n reviews.Notice) error {
+	_ = control.SetWriteDeadline(time.Now().Add(10 * time.Second))
+	defer func() { _ = control.SetWriteDeadline(time.Time{}) }()
+	if n.ID == "" {
+		if _, err := fmt.Fprint(w, ":\n\n"); err != nil {
+			return err
+		}
+	} else {
+		data, err := json.Marshal(n)
+		if err != nil {
+			return err
+		}
+		if _, err := fmt.Fprintf(w, "id: %s\ndata: %s\n\n", n.ID, data); err != nil {
+			return err
+		}
+	}
+	return control.Flush()
 }

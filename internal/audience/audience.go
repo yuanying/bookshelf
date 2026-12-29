@@ -86,14 +86,25 @@ type Policy struct {
 }
 
 func (p Policy) CanSee(ctx context.Context, id model.ItemID, target Target) bool {
+	allowed, err := p.Check(ctx, id, target)
+	return err == nil && allowed
+}
+
+// Check preserves lookup errors for callers that must distinguish a missing
+// work from a temporary outage. Never expose these errors to a reader.
+func (p Policy) Check(ctx context.Context, id model.ItemID, target Target) (bool, error) {
 	viewer := Viewer(ctx)
 	if viewer == "" || p.Lookup == nil || (viewer != Owner && !p.Authors.includes(viewer)) {
-		return false
+		return false, nil
 	}
 	work, err := p.Lookup(ctx, id)
 	if err != nil || !p.Authors.includes(work.Author) {
-		return false
+		return false, err
 	}
+	return p.canSeeWork(ctx, id, target, work, viewer), nil
+}
+
+func (p Policy) canSeeWork(ctx context.Context, id model.ItemID, target Target, work Work, viewer model.WriterID) bool {
 	switch work.State {
 	case Draft, Published, Withdrawn:
 	default:
