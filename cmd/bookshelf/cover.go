@@ -30,8 +30,9 @@ var coverWidths = map[string]int{"160": 160, "320": 320, "640": 640}
 // EPUBs on demand, so a restart or an eviction only costs time.
 type coverCache struct {
 	sync.Mutex
-	images   map[string][]byte
-	decoders chan struct{}
+	images          map[string][]byte
+	maxBytes, bytes int
+	decoders        chan struct{}
 }
 
 const maxCachedCovers = 1024
@@ -52,9 +53,14 @@ func (c *coverCache) get(key string, make func() ([]byte, error)) ([]byte, error
 		return nil, err
 	}
 	c.Lock()
-	if len(c.images) >= maxCachedCovers {
-		clear(c.images)
+	if c.maxBytes > 0 && cap(data) > c.maxBytes {
+		return data, nil
 	}
+	if len(c.images) >= maxCachedCovers || c.maxBytes > 0 && c.bytes+cap(data) > c.maxBytes {
+		clear(c.images)
+		c.bytes = 0
+	}
+	c.bytes += cap(data) - cap(c.images[key])
 	c.images[key] = data
 	c.Unlock()
 	return data, nil

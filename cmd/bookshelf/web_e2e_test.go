@@ -59,7 +59,7 @@ func TestWebE2E(t *testing.T) {
 
 	var shelf *works.Shelf
 	if synthetic {
-		shelf = works.Open(t.TempDir(), idx, store, audience.Authors{"demo:a": "a", "demo:b": "b"})
+		shelf = works.Open(t.TempDir(), idx, store, audience.Authors{"demo:a": "a", "demo:b": "b"}, map[model.WriterID]string{"a": "筆名甲", "b": "筆名乙"})
 		// Seed through git, not catalog rows, so old editions and contests also work.
 		for _, author := range []string{"a", "b"} {
 			server := httptest.NewServer(shelf.Git.Handler(func(*http.Request) string { return author }))

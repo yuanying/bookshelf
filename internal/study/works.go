@@ -38,7 +38,7 @@ type folder struct {
 }
 
 func addWorkTools(server *mcp.Server, shelf *works.Shelf, prefix string) {
-	addTool(server, "list_works", "自分が渡した作品、版、取り下げの状態と、原稿の push・確認方法を返す。作品はリポジトリ直下のフォルダ。本文.md の先頭に --- で囲んだ YAML の title が必要。", func(ctx context.Context, _ struct{}) (ownWorks, error) {
+	addTool(server, "list_works", "自分が渡した作品、版、取り下げの状態と、原稿の push・確認方法を返す。hidden は公開版が読めず非表示。原稿を確認して渡し直す。作品はリポジトリ直下のフォルダ。本文.md の先頭に --- で囲んだ YAML の title が必要。", func(ctx context.Context, _ struct{}) (ownWorks, error) {
 		list, err := shelf.List(ctx)
 		if err != nil {
 			return ownWorks{}, err

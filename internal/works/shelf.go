@@ -26,11 +26,14 @@ import (
 )
 
 type Shelf struct {
-	Git     *workgit.Store
-	root    string
-	index   *catalog.Index
-	reviews *reviews.Store
-	authors map[model.WriterID]*repository
+	Git        *workgit.Store
+	root       string
+	index      *catalog.Index
+	reviews    *reviews.Store
+	authors    map[model.WriterID]*repository
+	names      map[model.WriterID]string
+	cache      editions
+	converting chan struct{}
 	// Confirmation must exclude all changes to the set of candidates.
 	contests sync.RWMutex
 }
@@ -41,13 +44,15 @@ type repository struct {
 }
 
 type snapshot struct {
-	works   map[string]entry
-	warning string
+	works       map[string]entry
+	warning     string
+	unavailable bool // No reliable reference listing, distinct from a single bad work.
 }
 
 type entry struct {
 	item     model.Item
 	versions []workgit.Version
+	hidden   bool
 }
 
 func (e entry) latest() workgit.Version { return e.versions[len(e.versions)-1] }
@@ -56,8 +61,16 @@ func ID(author model.WriterID, folder string) model.ItemID {
 	return model.ItemID("works:" + string(author) + ":" + folder)
 }
 
-func Open(root string, idx *catalog.Index, store *reviews.Store, authors audience.Authors) *Shelf {
-	s := &Shelf{Git: workgit.New(root, workgit.Limits{}), root: root, index: idx, reviews: store, authors: make(map[model.WriterID]*repository)}
+func (s *Shelf) name(id model.WriterID) string {
+	if n := s.names[id]; n != "" {
+		return n
+	}
+	return string(id)
+}
+
+func Open(root string, idx *catalog.Index, store *reviews.Store, authors audience.Authors, names map[model.WriterID]string) *Shelf {
+	s := &Shelf{Git: workgit.New(root, workgit.Limits{}), root: root, index: idx, reviews: store,
+		authors: make(map[model.WriterID]*repository), names: maps.Clone(names), converting: make(chan struct{}, 1)}
 	for _, id := range authors {
 		s.authors[id] = new(repository)
 	}
@@ -69,23 +82,35 @@ func Open(root string, idx *catalog.Index, store *reviews.Store, authors audienc
 
 // Lookup runs even while iterating SQLite rows. Never acquire a repository
 // lock, consult the database, or wait for a push/fetch here.
-func (s *Shelf) find(id model.ItemID) (model.WriterID, string, entry, bool) {
+func (s *Shelf) find(id model.ItemID) (model.WriterID, string, entry, error) {
 	rest, ok := strings.CutPrefix(string(id), "works:")
 	name, folder, sep := strings.Cut(rest, ":")
 	author := model.WriterID(name)
-	if repo := s.authors[author]; ok && sep && repo != nil {
-		if snap := repo.current.Load(); snap != nil {
-			e, found := snap.works[folder]
-			return author, folder, e, found
-		}
+	if !ok || !sep || folder == "" {
+		return "", "", entry{}, fs.ErrNotExist
 	}
-	return "", "", entry{}, false
+	repo := s.authors[author]
+	if repo == nil {
+		return "", "", entry{}, ErrRefresh
+	}
+	snap := repo.current.Load()
+	if snap == nil || snap.unavailable {
+		return "", "", entry{}, ErrRefresh
+	}
+	e, found := snap.works[folder]
+	if !found {
+		return "", "", entry{}, fs.ErrNotExist
+	}
+	if e.hidden {
+		return "", "", entry{}, ErrRefresh
+	}
+	return author, folder, e, nil
 }
 
 func (s *Shelf) lookup(_ context.Context, id model.ItemID) (audience.Work, error) {
-	author, _, e, ok := s.find(id)
-	if !ok {
-		return audience.Work{}, fs.ErrNotExist
+	author, _, e, err := s.find(id)
+	if err != nil {
+		return audience.Work{}, err
 	}
 	state := audience.Published
 	if e.latest().Withdrawn {
@@ -133,9 +158,16 @@ func (s *Shelf) refresh(author model.WriterID, repo *repository) error {
 	entries, err := s.read(author, repo)
 	if err == nil {
 		items := make([]model.Item, 0, len(entries))
+		var warnings []string
 		for _, e := range entries {
+			if e.hidden {
+				warnings = append(warnings, string(e.item.ID)+": 公開版を読み込めません")
+				continue
+			}
 			items = append(items, e.item)
 		}
+		slices.Sort(warnings)
+		next.warning = strings.Join(warnings, "、")
 		err = s.index.ReplaceWorks(author, items)
 	}
 	if err != nil {
@@ -147,8 +179,10 @@ func (s *Shelf) refresh(author model.WriterID, repo *repository) error {
 			reason = "リポジトリまたは公開版が見つかりません"
 		}
 		next.warning = string(author) + ": " + reason
+		next.unavailable = true
 	} else {
 		next.works = entries
+		next.unavailable = entries == nil // No repository yet: do not discard pending notices.
 	}
 	repo.current.Store(next)
 	return err
@@ -171,13 +205,15 @@ func (s *Shelf) read(author model.WriterID, repo *repository) (map[string]entry,
 	out := make(map[string]entry, len(all))
 	for folder, history := range all {
 		v := history[len(history)-1]
-		book, err := s.render(author, folder, v, "")
+		book, err := s.render(context.Background(), author, folder, v, "", scanMetadata)
 		if err != nil {
-			return nil, err
+			log.Printf("scan %s: %v", ID(author, folder), err)
+			out[folder] = entry{item: model.Item{ID: ID(author, folder)}, versions: history, hidden: true}
+			continue
 		}
 		item := model.Item{
 			ID: ID(author, folder), Collection: model.CollectionWorks,
-			Title: book.Title, Authors: []string{string(author)}, Date: &v.PublishedAt,
+			Title: book.Title, Authors: []string{s.name(author)}, Date: &v.PublishedAt,
 			Synopsis: book.Synopsis, Cover: book.CoverName,
 			WorkInfo: model.WorkInfo{Version: v.Number, Theme: book.Theme, Contest: book.Contest, Series: book.Series},
 		}
@@ -186,27 +222,24 @@ func (s *Shelf) read(author model.WriterID, repo *repository) (map[string]entry,
 				item.Tags = append(item.Tags, tag)
 			}
 		}
-		out[folder] = entry{item, history}
+		out[folder] = entry{item: item, versions: history}
 	}
 	return out, nil
 }
 
-func (s *Shelf) render(author model.WriterID, folder string, v workgit.Version, images string) (manuscript.Result, error) {
-	files, err := s.Git.Files(string(author), folder, v.Commit)
-	if err != nil {
-		return manuscript.Result{}, err
-	}
-	result, err := manuscript.Render(files, manuscript.Info{Author: string(author), Published: v.PublishedAt, ImageURL: images, ImageVersion: v.Number})
-	if err == nil && !result.Publishable() {
-		err = errors.New("invalid published manuscript")
-	}
-	return result, err
-}
-
 // Read resolves only recorded versions. Zero selects the current handoff.
 func (s *Shelf) Read(ctx context.Context, id model.ItemID, version int, prefix string) (manuscript.Result, error) {
-	author, folder, e, ok := s.find(id)
-	if !ok || !s.index.Works.CanSee(ctx, id, audience.Content) || version < 0 || version > len(e.versions) {
+	return s.readVersion(ctx, id, version, prefix, fullBook)
+}
+
+// Cover returns only the metadata and cover, normally populated by the scan.
+func (s *Shelf) Cover(ctx context.Context, id model.ItemID, version int) (manuscript.Result, error) {
+	return s.readVersion(ctx, id, version, "", coverOnly)
+}
+
+func (s *Shelf) readVersion(ctx context.Context, id model.ItemID, version int, prefix string, mode renderMode) (manuscript.Result, error) {
+	author, folder, e, err := s.find(id)
+	if err != nil || !s.index.Works.CanSee(ctx, id, audience.Content) || version < 0 || version > len(e.versions) {
 		return manuscript.Result{}, fs.ErrNotExist
 	}
 	v := e.latest()
@@ -217,7 +250,10 @@ func (s *Shelf) Read(ctx context.Context, id model.ItemID, version int, prefix s
 	if prefix != "" {
 		images = prefix + "/items/" + url.PathEscape(string(id)) + "/images"
 	}
-	book, err := s.render(author, folder, v, images)
+	book, err := s.render(ctx, author, folder, v, images, mode)
+	if err != nil && ctx.Err() != nil {
+		return manuscript.Result{}, ctx.Err()
+	}
 	if err != nil {
 		// Recheck the repository before the next periodic scan. A missing
 		// historical edition alone must not hide reviews of that edition.
@@ -228,8 +264,12 @@ func (s *Shelf) Read(ctx context.Context, id model.ItemID, version int, prefix s
 }
 
 func (s *Shelf) checkVersion(ctx context.Context, id model.ItemID, v int, quote string) bool {
+	if quote == "" {
+		_, _, e, err := s.find(id)
+		return err == nil && v > 0 && v <= len(e.versions) && s.index.Works.CanSee(ctx, id, audience.Content)
+	}
 	book, err := s.Read(ctx, id, v, "")
-	return err == nil && (quote == "" || book.ContainsQuote(quote))
+	return err == nil && book.ContainsQuote(quote)
 }
 
 func (s *Shelf) Preview(ctx context.Context, folder, commit string) (manuscript.Result, error) {
@@ -237,11 +277,15 @@ func (s *Shelf) Preview(ctx context.Context, folder, commit string) (manuscript.
 	if !s.index.Works.CanPreview(ctx, author) {
 		return manuscript.Result{}, fs.ErrNotExist
 	}
+	if err := s.acquire(ctx); err != nil {
+		return manuscript.Result{}, err
+	}
+	defer s.release()
 	files, err := s.Git.Files(string(author), folder, commit)
 	if err != nil {
 		return manuscript.Result{}, fs.ErrNotExist
 	}
-	return manuscript.Render(files, manuscript.Info{Author: string(author), Published: time.Now()})
+	return manuscript.Render(files, manuscript.Info{Author: s.name(author), Published: time.Now()})
 }
 
 func Issues(result manuscript.Result) []string {
@@ -261,6 +305,7 @@ type Work struct {
 	Folder    string            `json:"work"`
 	Title     string            `json:"title"`
 	Withdrawn bool              `json:"withdrawn"`
+	Hidden    bool              `json:"hidden,omitempty"`
 	Versions  []workgit.Version `json:"versions"`
 }
 
@@ -271,13 +316,13 @@ func (s *Shelf) List(ctx context.Context) ([]Work, error) {
 		return nil, fs.ErrNotExist
 	}
 	snap := repo.current.Load()
-	if snap.warning != "" {
+	if snap.unavailable && snap.warning != "" {
 		return nil, ErrRefresh
 	}
 	out := []Work{}
 	for _, name := range slices.Sorted(maps.Keys(snap.works)) {
 		e := snap.works[name]
-		out = append(out, Work{e.item.ID, name, e.item.Title, e.latest().Withdrawn, slices.Clone(e.versions)})
+		out = append(out, Work{e.item.ID, name, e.item.Title, e.latest().Withdrawn, e.hidden, slices.Clone(e.versions)})
 	}
 	return out, nil
 }
@@ -309,8 +354,13 @@ func (s *Shelf) Publish(ctx context.Context, folder, commit string) (workgit.Ver
 	var issues []string
 	err := s.change(ctx, func(author string) error {
 		var err error
+		// Acquire before entering git, never inside its locked callback.
+		if err := s.acquire(ctx); err != nil {
+			return err
+		}
+		defer s.release()
 		version, err = s.Git.Publish(author, folder, commit, func(files fs.FS) error {
-			result, err := manuscript.Render(files, manuscript.Info{Author: author, Published: time.Now()})
+			result, err := manuscript.Render(files, manuscript.Info{Author: s.name(model.WriterID(author)), Published: time.Now()})
 			if err != nil {
 				return err
 			}

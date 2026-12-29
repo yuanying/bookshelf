@@ -2,16 +2,22 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"errors"
+	"fmt"
 	"html"
 	"io/fs"
+	"maps"
 	"net/http"
 	"net/url"
 	"path"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/yuanying/bookshelf/internal/audience"
 	"github.com/yuanying/bookshelf/internal/catalog"
@@ -21,7 +27,19 @@ import (
 	"github.com/yuanying/bookshelf/internal/works"
 )
 
-func openWorks(books, root string, idx *catalog.Index, store *reviews.Store, authors audience.Authors) (*works.Shelf, error) {
+func openWorks(books, root string, idx *catalog.Index, store *reviews.Store, authors audience.Authors, mapping string) (*works.Shelf, error) {
+	names := map[model.WriterID]string{}
+	if mapping != "" {
+		ids := slices.Collect(maps.Values(authors))
+		for pair := range strings.SplitSeq(mapping, ",") {
+			id, value, ok := strings.Cut(pair, "=")
+			author := model.WriterID(id)
+			if !ok || !slices.Contains(ids, author) || names[author] != "" || strings.TrimSpace(value) == "" || !utf8.ValidString(value) || strings.ContainsFunc(value, unicode.IsControl) || strings.ContainsAny(value, "=\ufffe\uffff") {
+				return nil, errors.New("work names must be unique configured author ID=display name pairs separated by commas")
+			}
+			names[author] = strings.TrimSpace(value)
+		}
+	}
 	if root == "" {
 		return nil, nil
 	}
@@ -51,7 +69,7 @@ func openWorks(books, root string, idx *catalog.Index, store *reviews.Store, aut
 			return nil, errors.New("work author cannot end with .git")
 		}
 	}
-	return works.Open(root, idx, store, authors), nil
+	return works.Open(root, idx, store, authors, names), nil
 }
 
 func registerContests(mux *http.ServeMux, shelf *works.Shelf) {
@@ -109,7 +127,7 @@ func registerWorkFiles(mux *http.ServeMux, shelf *works.Shelf) {
 	})
 }
 
-func readEdition(r *http.Request, shelf *works.Shelf, id model.ItemID, prefix string) (manuscript.Result, error) {
+func readEdition(r *http.Request, shelf *works.Shelf, id model.ItemID, prefix string, cover bool) (manuscript.Result, error) {
 	q, err := url.ParseQuery(r.URL.RawQuery)
 	if err != nil {
 		return manuscript.Result{}, fs.ErrNotExist
@@ -121,6 +139,9 @@ func readEdition(r *http.Request, shelf *works.Shelf, id model.ItemID, prefix st
 			return manuscript.Result{}, fs.ErrNotExist
 		}
 	}
+	if cover {
+		return shelf.Cover(r.Context(), id, v)
+	}
 	return shelf.Read(r.Context(), id, v, prefix)
 }
 
@@ -129,7 +150,7 @@ func serveWork(w http.ResponseWriter, r *http.Request, shelf *works.Shelf, id mo
 		respond(w, nil, fs.ErrNotExist)
 		return
 	}
-	result, err := readEdition(r, shelf, id, prefix)
+	result, err := readEdition(r, shelf, id, prefix, false)
 	if err != nil {
 		respond(w, nil, err)
 		return
@@ -147,11 +168,28 @@ func serveEdition(w http.ResponseWriter, r *http.Request, result manuscript.Resu
 	http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(result.EPUB))
 }
 
+// Resizing also allocates full-size decoded pixels, even for cached books.
+var workCovers = &coverCache{images: make(map[string][]byte), decoders: make(chan struct{}, 2), maxBytes: 4 << 20}
+
 func serveWorkImage(w http.ResponseWriter, r *http.Request, shelf *works.Shelf, id model.ItemID, n int) {
-	book, err := readEdition(r, shelf, id, "")
-	if err != nil || n > len(book.Images) {
-		respond(w, nil, fs.ErrNotExist)
+	image, err := workImage(r, shelf, id, n)
+	if err != nil {
+		respond(w, nil, err)
 		return
+	}
+	serveImage(w, r, image.Data, image.MediaType)
+}
+
+func workImage(r *http.Request, shelf *works.Shelf, id model.ItemID, n int) (manuscript.Image, error) {
+	select {
+	case workCovers.decoders <- struct{}{}:
+		defer func() { <-workCovers.decoders }()
+	case <-r.Context().Done():
+		return manuscript.Image{}, r.Context().Err()
+	}
+	book, err := readEdition(r, shelf, id, "", n == 0)
+	if err != nil || n > len(book.Images) {
+		return manuscript.Image{}, fs.ErrNotExist
 	}
 	image := book.Cover
 	if n > 0 {
@@ -160,10 +198,10 @@ func serveWorkImage(w http.ResponseWriter, r *http.Request, shelf *works.Shelf, 
 	} else if value := r.URL.Query().Get("w"); value != "" {
 		width := coverWidths[value]
 		if width == 0 {
-			respond(w, nil, catalog.ErrInvalidSearch)
-			return
+			return manuscript.Image{}, catalog.ErrInvalidSearch
 		}
-		image.Data = shrink(image.Data, width, 0)
+		key := fmt.Sprintf("%s-%x-%d", id, sha256.Sum256(image.Data), width)
+		image.Data, err = workCovers.get(key, func() ([]byte, error) { return shrink(image.Data, width, 0), nil })
 	}
-	serveImage(w, r, image.Data, image.MediaType)
+	return image, err
 }

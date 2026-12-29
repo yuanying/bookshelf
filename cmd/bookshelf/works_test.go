@@ -4,10 +4,12 @@ import (
 	"archive/zip"
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"image"
 	"image/png"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -18,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/yuanying/bookshelf/internal/catalog"
 	"github.com/yuanying/bookshelf/internal/model"
 )
 
@@ -27,6 +30,7 @@ const firstDraft = "---\ntitle: 空の瓶\ncontest: 海辺\ntheme: 波の音\nse
 // Exercise the wire protocol and the same signed identity boundary as production.
 type workSite struct {
 	t         *testing.T
+	index     *catalog.Index
 	root      string
 	handler   http.Handler
 	server    *httptest.Server
@@ -56,14 +60,14 @@ func startWorkSite(t *testing.T) *workSite {
 	if err != nil {
 		t.Fatal(err)
 	}
-	shelf, err := openWorks(books, root, idx, store, p.authors)
+	shelf, err := openWorks(books, root, idx, store, p.authors, "a=筆名甲")
 	if err != nil {
 		t.Fatal(err)
 	}
 	h := shelfHandler(idx, store, p, "https://books.example/files", nil, shelf)
 	server := httptest.NewServer(h)
 	t.Cleanup(server.Close)
-	return &workSite{t, root, h, server, func(name string) string {
+	return &workSite{t, idx, root, h, server, func(name string) string {
 		sub := sa + name
 		if name == "owner" {
 			sub = "github:owner"
@@ -99,7 +103,7 @@ func pushDraft(t *testing.T, dir, remote, header, source string) string {
 			t.Fatal(err)
 		}
 	}
-	git("add", testFolder)
+	git("add", ".")
 	git("commit", "-m", "draft")
 	git("push", remote, "main")
 	return git("rev-parse", "HEAD")
@@ -253,7 +257,7 @@ func TestOnlyTheConfirmedContestOpensContentAndRepliesNotScores(t *testing.T) {
 				t.Fatal(out)
 			}
 		}
-		if out := s.tool(who, "search", `{"author":"a"}`); strings.Contains(out, "空の瓶") {
+		if out := s.tool(who, "search", `{"author":"筆名甲"}`); strings.Contains(out, "空の瓶") {
 			t.Fatal(out)
 		}
 	}
@@ -286,13 +290,72 @@ func TestOnlyTheConfirmedContestOpensContentAndRepliesNotScores(t *testing.T) {
 	s.request("other", "GET", file+".txt", "", 404)
 }
 
+func TestOneUnreadableWorkDoesNotHideAnotherHandoff(t *testing.T) {
+	s := startWorkSite(t)
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "other"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "other", "本文.md"), []byte("---\ntitle: 二作目\n---\n夜"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	commit := s.push("a", dir, firstDraft)
+	s.publish("a", commit)
+	out := s.tool("a", "publish_work", fmt.Sprintf(`{"work":"other","commit":%q}`, commit))
+	if !strings.Contains(out, `"version":1`) {
+		t.Fatal(out)
+	}
+	// The refs and the other folder are intact, but one manuscript has lost a blob.
+	blob, err := exec.Command("git", "-C", dir, "rev-parse", "HEAD:other/本文.md").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := strings.TrimSpace(string(blob))
+	if err := os.Remove(filepath.Join(s.root, "a.git", "objects", id[:2], id[2:])); err != nil {
+		t.Fatal(err)
+	}
+	s.request("owner", "POST", "/api/scan", "", 200)
+	s.request("owner", "GET", "/files/items/works:a:"+url.PathEscape(testFolder)+".epub", "", 200)
+	s.request("a", "GET", "/files/items/works:a:other.epub", "", 404)
+	if _, err := s.index.Works.Lookup(t.Context(), "works:a:other"); err == nil || errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("broken work: %v", err)
+	}
+	if _, err := s.index.Works.Lookup(t.Context(), "works:a:absent"); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("missing work: %v", err)
+	}
+	if out := s.request("owner", "GET", "/api/search", "", 200).Body.String(); !strings.Contains(out, "works_error") || !strings.Contains(out, "other") {
+		t.Fatal(out)
+	}
+	if out := s.tool("a", "list_works", `{}`); !strings.Contains(out, `"hidden":true`) || !strings.Contains(out, "other") || !strings.Contains(out, commit) {
+		t.Fatal(out)
+	}
+}
+
+func TestDisplayNameIsNotTheAuthorIdentity(t *testing.T) {
+	s := startWorkSite(t)
+	commit := s.push("a", t.TempDir(), firstDraft)
+	s.publish("a", commit)
+	s.publish("b", s.push("b", t.TempDir(), firstDraft))
+	id := "works:a:" + url.PathEscape(testFolder)
+	for _, path := range []string{"/api/items/" + id, "/api/items/" + id + "/cover", "/api/contests"} {
+		if out := s.request("owner", "GET", path, "", 200).Body.String(); !strings.Contains(out, "筆名甲") {
+			t.Fatal(out)
+		}
+	}
+	if out := s.request("a", "GET", "/files/previews/"+commit+"/"+url.PathEscape(testFolder)+".html", "", 200).Body.String(); !strings.Contains(out, "筆名甲") {
+		t.Fatal(out)
+	}
+	s.request("owner", "POST", "/api/scan", "", 200)
+	s.request("owner", "GET", "/api/items/"+id, "", 200)
+}
+
 func TestWorksCannotWriteThroughASymlinkIntoBooks(t *testing.T) {
 	books := t.TempDir()
 	root := filepath.Join(t.TempDir(), "link")
 	if err := os.Symlink(books, root); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := openWorks(books, root, nil, nil, nil); err == nil {
+	if _, err := openWorks(books, root, nil, nil, nil, ""); err == nil {
 		t.Fatal("allowed works inside books")
 	}
 }
@@ -306,6 +369,9 @@ func TestRescanIsolatesAnUnreadableRepository(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.request("owner", "POST", "/api/scan", "", 200)
+	if _, err := s.index.Works.Lookup(t.Context(), "works:a:"+testFolder); err == nil || errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("unavailable repository: %v", err)
+	}
 	for _, who := range []string{"a", "owner"} {
 		s.request(who, "GET", "/files/items/works:a:"+url.PathEscape(testFolder)+".epub", "", 404)
 	}
@@ -314,7 +380,7 @@ func TestRescanIsolatesAnUnreadableRepository(t *testing.T) {
 		t.Fatal(out)
 	}
 	out = s.request("owner", "GET", "/api/authors?collection=works", "", 200).Body.String()
-	if !strings.Contains(out, `"name":"b"`) || strings.Contains(out, `"name":"a"`) {
+	if !strings.Contains(out, `"name":"b"`) || strings.Contains(out, `"name":"筆名甲"`) {
 		t.Fatal(out)
 	}
 }

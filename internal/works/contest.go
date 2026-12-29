@@ -20,9 +20,10 @@ type Contest struct {
 }
 
 type Candidate struct {
-	ID     model.ItemID   `json:"id"`
-	Author model.WriterID `json:"author"`
-	Title  string         `json:"title"`
+	ID       model.ItemID   `json:"id"`
+	Author   string         `json:"author"`
+	AuthorID model.WriterID `json:"author_id"`
+	Title    string         `json:"title"`
 }
 
 func (s *Shelf) candidates(ctx context.Context) map[string][]Candidate {
@@ -31,12 +32,12 @@ func (s *Shelf) candidates(ctx context.Context) map[string][]Candidate {
 		for _, e := range repo.current.Load().works {
 			item := e.item
 			if item.Contest != "" && !e.latest().Withdrawn && s.index.Works.CanSee(ctx, item.ID, audience.Content) {
-				groups[item.Contest] = append(groups[item.Contest], Candidate{item.ID, author, item.Title})
+				groups[item.Contest] = append(groups[item.Contest], Candidate{item.ID, s.name(author), author, item.Title})
 			}
 		}
 	}
 	for name, group := range groups {
-		if !slices.ContainsFunc(group, func(c Candidate) bool { return c.Author != group[0].Author }) {
+		if !slices.ContainsFunc(group, func(c Candidate) bool { return c.AuthorID != group[0].AuthorID }) {
 			delete(groups, name)
 		}
 	}
@@ -57,10 +58,10 @@ func (s *Shelf) Contests(ctx context.Context) ([]Contest, error) {
 		shared := true
 		for _, item := range group {
 			for _, peer := range group {
-				if item.Author == peer.Author {
+				if item.AuthorID == peer.AuthorID {
 					continue
 				}
-				ok, err := s.reviews.Shared(ctx, item.ID, peer.Author)
+				ok, err := s.reviews.Shared(ctx, item.ID, peer.AuthorID)
 				if err != nil {
 					return nil, err
 				}

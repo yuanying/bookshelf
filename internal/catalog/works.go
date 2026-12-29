@@ -17,7 +17,8 @@ func (idx *Index) ReplaceWorks(author model.WriterID, items []model.Item) error 
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	if _, err = tx.ExecContext(ctx, `DELETE FROM items WHERE collection='works' AND json_extract(doc,'$.authors[0]')=?`, author); err != nil {
+	prefix := "works:" + string(author) + ":"
+	if _, err = tx.ExecContext(ctx, `DELETE FROM items WHERE collection='works' AND substr(id,1,?)=?`, len(prefix), prefix); err != nil {
 		return err
 	}
 	s := scan{ctx: ctx, tx: tx, stats: Stats{Counts: make(map[model.Collection]int)}}

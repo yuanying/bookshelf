@@ -32,6 +32,7 @@ func main() {
 	reviewFile := flag.String("reviews", cmp.Or(os.Getenv("BOOKSHELF_REVIEWS"), "bookshelf-reviews.db"), "persistent SQLite reviews file outside the books root")
 	backupDir := flag.String("backup", os.Getenv("BOOKSHELF_BACKUP"), "daily backup directory outside the books root (disabled if empty)")
 	workDir := flag.String("works", os.Getenv("BOOKSHELF_WORKS"), "existing writable repository directory outside the books root (disabled if empty)")
+	names := flag.String("work-names", os.Getenv("BOOKSHELF_WORK_NAMES"), "comma-separated work author ID=display name mappings")
 	authors := flag.String("work-authors", os.Getenv("BOOKSHELF_WORK_AUTHORS"), "comma-separated gated ServiceAccount=work author mappings")
 	writers := flag.String("gated-writers", os.Getenv("BOOKSHELF_GATED_WRITERS"), "comma-separated gated subject=writer mappings")
 	mcpSubject := flag.String("mcp-subject", os.Getenv("BOOKSHELF_MCP_SUBJECT"), "allowed relay ServiceAccount username (MCP disabled if empty)")
@@ -59,7 +60,7 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	shelf, err := openWorks(*books, *workDir, idx, store, protect.authors)
+	shelf, err := openWorks(*books, *workDir, idx, store, protect.authors, *names)
 	if err != nil {
 		log.Fatal(err)
 	}
