@@ -209,12 +209,37 @@ func TestFullRepositoryRefusesNewEditionsButAllowsWithdrawal(t *testing.T) {
 	if _, err := c.store.Publish("alice", "story", id, ok); err != nil {
 		t.Fatal(err)
 	}
+	next := c.commit([]byte("next edition"))
+	c.git("push", c.remote, "main")
 	full := workgit.New(filepath.Dir(c.bare), workgit.Limits{Repository: 1})
-	if _, err := full.Publish("alice", "story", id, ok); err == nil {
+	if _, err := full.Publish("alice", "story", next, ok); err == nil {
 		t.Fatal("published over quota")
 	}
 	if err := full.Withdraw("alice", "story"); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestRetryingPublishedCommitKeepsEditionUnlessWithdrawn(t *testing.T) {
+	c := setup(t, workgit.Limits{})
+	id := c.git("rev-parse", "HEAD")
+	publish := func() workgit.Version {
+		t.Helper()
+		v, err := c.store.Publish("alice", "story", id, func(fs.FS) error { return nil })
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	first := publish()
+	if retry := publish(); retry != first {
+		t.Fatalf("retry changed edition: %+v -> %+v", first, retry)
+	}
+	if err := c.store.Withdraw("alice", "story"); err != nil {
+		t.Fatal(err)
+	}
+	if next := publish(); next.Withdrawn || next.Number != 2 {
+		t.Fatalf("expected a new visible edition: %+v", next)
 	}
 }
 
@@ -246,6 +271,36 @@ func TestOnlyValidatedVersionsAreRecordedAndWithdrawalIsReversible(t *testing.T)
 	versions, err = c.store.Versions("alice", "story")
 	if err != nil || len(versions) != 2 || versions[1].Withdrawn {
 		t.Fatalf("%+v: %v", versions, err)
+	}
+}
+
+func TestAllVersionsIncludesEveryPublishedWorkAndItsWithdrawalState(t *testing.T) {
+	c := setup(t, workgit.Limits{})
+	first := c.git("rev-parse", "HEAD")
+	other := strings.Repeat("草", 60)
+	if err := os.Mkdir(filepath.Join(c.dir, other), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(c.dir, other, "本文.md"), []byte("other"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	c.git("add", other)
+	second := c.commit([]byte("second"))
+	c.git("push", c.remote, "main")
+	for _, item := range [][2]string{{"story", first}, {"story", second}, {other, second}} {
+		if _, err := c.store.Publish("alice", item[0], item[1], func(fs.FS) error { return nil }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := c.store.Withdraw("alice", other); err != nil {
+		t.Fatal(err)
+	}
+	all, err := c.store.AllVersions("alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(all) != 2 || len(all[other]) != 1 || !all[other][0].Withdrawn || len(all["story"]) != 2 || all["story"][0].Commit != first || all["story"][1].Commit != second || all["story"][1].Withdrawn {
+		t.Fatalf("unexpected works: %+v", all)
 	}
 }
 
