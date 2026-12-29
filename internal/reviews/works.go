@@ -130,7 +130,7 @@ func (s *Store) AddWorkReview(ctx context.Context, id model.ItemID, v int, body,
 		return model.WorkReview{}, fs.ErrNotExist
 	}
 	r := model.WorkReview{ID: rand.Text(), ItemID: id, Version: v, Body: body, Quote: quote, Position: pos, UpdatedAt: time.Now().UTC()}
-	err := s.changeWork(ctx, id, `INSERT INTO work_reviews(id,item_id,version,quote,position,body,updated_ns) VALUES(?,?,?,?,?,?,?)`, r.ID, id, v, quote, pos, body, r.UpdatedAt.UnixNano())
+	err := s.changeWork(ctx, id, r.ID, 0, `INSERT INTO work_reviews(id,item_id,version,quote,position,body,updated_ns) VALUES(?,?,?,?,?,?,?)`, r.ID, id, v, quote, pos, body, r.UpdatedAt.UnixNano())
 	return r, err
 }
 
@@ -159,7 +159,7 @@ func (s *Store) EditWorkReview(ctx context.Context, id model.ItemID, rid, body s
 	if err := s.checkReview(ctx, id, rid); err != nil {
 		return err
 	}
-	return s.changeWork(ctx, id, `UPDATE work_reviews SET body=?,updated_ns=? WHERE item_id=? AND id=?`, body, time.Now().UnixNano(), id, rid)
+	return s.changeWork(ctx, id, rid, 0, `UPDATE work_reviews SET body=?,updated_ns=? WHERE item_id=? AND id=?`, body, time.Now().UnixNano(), id, rid)
 }
 
 func (s *Store) DeleteWorkReview(ctx context.Context, id model.ItemID, rid string) error {
@@ -168,7 +168,11 @@ func (s *Store) DeleteWorkReview(ctx context.Context, id model.ItemID, rid strin
 	}
 	// A git restore can leave the review without its version. The owner
 	// can still remove it while the work itself is visible.
-	return requireReview(s.db.ExecContext(ctx, `DELETE FROM work_reviews WHERE item_id=? AND id=?`, id, rid))
+	err := requireReview(s.db.ExecContext(ctx, `DELETE FROM work_reviews WHERE item_id=? AND id=?`, id, rid))
+	if err == nil {
+		s.signalNotices()
+	}
+	return err
 }
 
 // Reply replaces the author's single reply. An empty string removes it.
@@ -209,17 +213,20 @@ func (s *Store) SetScore(ctx context.Context, id model.ItemID, v int, score *int
 		return fs.ErrNotExist
 	}
 	if score == nil {
-		_, err := s.db.ExecContext(ctx, `DELETE FROM work_scores WHERE item_id=? AND version=?`, id, v)
-		return err
+		return s.noticeDeleted(s.db.ExecContext(ctx, `DELETE FROM work_scores WHERE item_id=? AND version=?`, id, v))
 	}
 	if *score < 0 || *score > 100 {
 		return ErrInvalidBody
 	}
-	return s.changeWork(ctx, id, `INSERT INTO work_scores(item_id,version,score) VALUES(?,?,?)
+	return s.changeWork(ctx, id, "", v, `INSERT INTO work_scores(item_id,version,score) VALUES(?,?,?)
  ON CONFLICT(item_id,version) DO UPDATE SET score=excluded.score WHERE score<>excluded.score`, id, v, *score)
 }
 
-func (s *Store) changeWork(ctx context.Context, id model.ItemID, query string, args ...any) error {
+func (s *Store) changeWork(ctx context.Context, id model.ItemID, review string, scoreVersion int, query string, args ...any) error {
+	work, err := s.index.Works.Lookup(ctx, id)
+	if err != nil || work.State != audience.Published {
+		return fs.ErrNotExist
+	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -233,10 +240,16 @@ func (s *Store) changeWork(ctx context.Context, id model.ItemID, query string, a
 	if err != nil {
 		return err
 	}
-	if n > 0 && s.RecordChange != nil {
-		if err := s.RecordChange(ctx, tx, id); err != nil {
+	if n > 0 {
+		if err := s.RecordChange(ctx, tx, work.Author, id, review, scoreVersion); err != nil {
 			return err
 		}
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	if n > 0 {
+		s.signalNotices()
+	}
+	return nil
 }
