@@ -18,7 +18,7 @@ func (s *Store) fetch(w http.ResponseWriter, r *http.Request, author string) err
 	lock := s.lockFor(author)
 	lock.objects.RLock()
 	defer lock.objects.RUnlock()
-	view, err := s.snapshot(author, lock)
+	view, err := s.snapshot(author, lock, true)
 	if err != nil {
 		return err
 	}
@@ -38,10 +38,10 @@ type fetchView struct {
 	close func() error
 }
 
-func (s *Store) snapshot(author string, lock *repoLock) (*fetchView, error) {
+func (s *Store) snapshot(author string, lock *repoLock, create bool) (*fetchView, error) {
 	lock.mu.Lock()
 	defer lock.mu.Unlock()
-	repo, err := s.open(author, true)
+	repo, err := s.open(author, create)
 	if err != nil {
 		return nil, err
 	}

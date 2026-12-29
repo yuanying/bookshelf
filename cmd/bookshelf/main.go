@@ -77,6 +77,13 @@ func main() {
 	}()
 
 	daily := backup.New(*books, *backupDir, store.Snapshot)
+	if shelf != nil {
+		var ids []string
+		for _, id := range protect.authors {
+			ids = append(ids, string(id))
+		}
+		daily.Repositories(shelf.Git, ids...)
+	}
 	go daily.Serve()
 
 	server := &http.Server{
