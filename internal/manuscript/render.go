@@ -23,7 +23,8 @@ type Info struct {
 	Author    string
 	Published time.Time
 	// Optional URL up to and including /images, without a trailing slash.
-	ImageURL string
+	ImageURL     string
+	ImageVersion int // When nonzero, pin illustration links to this handoff.
 }
 
 type Fields struct{ Title, CoverPath, Theme, Contest, Series, Synopsis string }
@@ -39,11 +40,28 @@ type Image struct {
 }
 type Result struct {
 	Fields
-	Issues     []Issue
-	EPUB, HTML []byte
-	Text       string
-	Cover      Image
-	Images     []Image // Body occurrences in reading order, starting with illustration 1.
+	Issues                            []Issue
+	EPUB, HTML                        []byte
+	Text                              string
+	CoverName                         string
+	body, withReadings, plainReadings string
+	Cover                             Image
+	Images                            []Image // Body occurrences in reading order, starting with illustration 1.
+}
+
+// RetainedBytes estimates the payload of a cached publication. Count shared
+// images per occurrence to avoid underestimating the size of repeated assets.
+func (r Result) RetainedBytes() int {
+	n := cap(r.EPUB) + cap(r.HTML) + cap(r.Cover.Data) + len(r.Text) + len(r.body) + len(r.withReadings) + len(r.plainReadings)
+	n += len(r.Title) + len(r.CoverName) + len(r.CoverPath) + len(r.Theme) + len(r.Contest) + len(r.Series) + len(r.Synopsis)
+	n += cap(r.Images)*48 + cap(r.Issues)*48
+	for _, image := range r.Images {
+		n += cap(image.Data)
+	}
+	for _, issue := range r.Issues {
+		n += len(issue.Message) + len(issue.File)
+	}
+	return n
 }
 
 func (r Result) Publishable() bool {

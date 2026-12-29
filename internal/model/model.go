@@ -45,6 +45,14 @@ type Part struct {
 	EPUBHref string `json:"epub_href,omitempty"`
 }
 
+// WorkInfo describes the latest handoff. Draft commits never enter the catalog.
+type WorkInfo struct {
+	Version int    `json:"version,omitempty"`
+	Theme   string `json:"theme,omitempty"`
+	Contest string `json:"contest,omitempty"`
+	Series  string `json:"series,omitempty"`
+}
+
 type Item struct {
 	ID          ItemID     `json:"id"`
 	Collection  Collection `json:"collection"`
@@ -61,6 +69,7 @@ type Item struct {
 	Cover       string     `json:"cover,omitempty"` // Path within the EPUB.
 	Size        string     `json:"size,omitempty"`
 	Subtitle    string     `json:"sub,omitempty"`
+	WorkInfo
 }
 
 // WorkReview keeps the original quote and version even when the body changes.

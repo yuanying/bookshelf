@@ -16,6 +16,7 @@ import (
 	"github.com/yuanying/bookshelf/internal/audience"
 	"github.com/yuanying/bookshelf/internal/catalog"
 	"github.com/yuanying/bookshelf/internal/model"
+	"github.com/yuanying/bookshelf/internal/works"
 	"go.yaml.in/yaml/v3"
 	"golang.org/x/sync/errgroup"
 )
@@ -24,6 +25,7 @@ var ErrUnsupported = errors.New("plain text is unavailable for this format")
 
 type Reader struct {
 	Index  *catalog.Index
+	Works  *works.Shelf
 	Prefix string
 }
 
@@ -36,7 +38,7 @@ func (r Reader) Item(ctx context.Context, id model.ItemID, cursor string) (Page,
 	if err != nil {
 		return Page{}, err
 	}
-	if err := walkItem(ctx, r.Index, item, render(id, r.Prefix, w.add)); err != nil {
+	if err := r.WriteItem(ctx, item, w.add); err != nil {
 		return Page{}, err
 	}
 	return w.page()
@@ -47,6 +49,13 @@ func (r Reader) WriteItem(ctx context.Context, item model.Item, write func(strin
 	// The caller may have fetched this item under a different identity.
 	if item.Collection == model.CollectionWorks && !r.Index.Works.CanSee(ctx, item.ID, audience.Content) {
 		return fs.ErrNotExist
+	}
+	if item.Collection == model.CollectionWorks && r.Works != nil {
+		book, err := r.Works.Read(ctx, item.ID, 0, r.Prefix)
+		if err != nil {
+			return err
+		}
+		return write(book.Text)
 	}
 	return walkItem(ctx, r.Index, item, render(item.ID, r.Prefix, write))
 }

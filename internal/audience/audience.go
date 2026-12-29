@@ -85,6 +85,12 @@ type Policy struct {
 	Shared  func(context.Context, model.ItemID, model.WriterID) (bool, error)
 }
 
+// CanPreview checks an author's private namespace before opening a commit.
+// Drafts have no handoff and thus no entry in Lookup.
+func (p Policy) CanPreview(ctx context.Context, author model.WriterID) bool {
+	return p.canSeeWork(ctx, "", Preview, Work{Author: author, State: Draft}, Viewer(ctx))
+}
+
 func (p Policy) CanSee(ctx context.Context, id model.ItemID, target Target) bool {
 	allowed, err := p.Check(ctx, id, target)
 	return err == nil && allowed
@@ -98,13 +104,16 @@ func (p Policy) Check(ctx context.Context, id model.ItemID, target Target) (bool
 		return false, nil
 	}
 	work, err := p.Lookup(ctx, id)
-	if err != nil || !p.Authors.includes(work.Author) {
+	if err != nil {
 		return false, err
 	}
 	return p.canSeeWork(ctx, id, target, work, viewer), nil
 }
 
 func (p Policy) canSeeWork(ctx context.Context, id model.ItemID, target Target, work Work, viewer model.WriterID) bool {
+	if !p.Authors.includes(work.Author) {
+		return false
+	}
 	switch work.State {
 	case Draft, Published, Withdrawn:
 	default:

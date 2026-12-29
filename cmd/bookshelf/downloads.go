@@ -16,9 +16,13 @@ import (
 	"github.com/yuanying/bookshelf/internal/epub"
 	"github.com/yuanying/bookshelf/internal/model"
 	"github.com/yuanying/bookshelf/internal/text"
+	"github.com/yuanying/bookshelf/internal/works"
 )
 
-func registerDownloads(mux *http.ServeMux, idx *catalog.Index, prefix string) {
+func registerDownloads(mux *http.ServeMux, idx *catalog.Index, prefix string, shelf *works.Shelf) {
+	if shelf != nil {
+		registerWorkFiles(mux, shelf)
+	}
 	decoders := make(chan struct{}, 2)
 	mux.HandleFunc("GET /files/items/{id}/images/{n}", func(w http.ResponseWriter, r *http.Request) {
 		number, err := strconv.Atoi(r.PathValue("n"))
@@ -32,6 +36,10 @@ func registerDownloads(mux *http.ServeMux, idx *catalog.Index, prefix string) {
 		case <-r.Context().Done():
 			return
 		}
+		if id := model.ItemID(r.PathValue("id")); id.IsWork() && shelf != nil {
+			serveWorkImage(w, r, shelf, id, number)
+			return
+		}
 		data, name, err := text.Image(r.Context(), idx, model.ItemID(r.PathValue("id")), number)
 		if err != nil {
 			respond(w, nil, err)
@@ -43,18 +51,7 @@ func registerDownloads(mux *http.ServeMux, idx *catalog.Index, prefix string) {
 			return
 		}
 		data = shrink(data, 1600, 1600)
-		if data == nil {
-			respond(w, nil, fs.ErrNotExist)
-			return
-		}
-		if http.DetectContentType(data) == "image/jpeg" {
-			mediaType = "image/jpeg"
-		}
-		w.Header().Set("Content-Type", mediaType)
-		w.Header().Set("Cache-Control", "no-store")
-		w.Header().Set("Content-Security-Policy", "sandbox")
-		w.Header().Set("X-Content-Type-Options", "nosniff")
-		http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(data))
+		serveImage(w, r, data, mediaType)
 	})
 	mux.HandleFunc("GET /files/bundle.epub", func(w http.ResponseWriter, r *http.Request) {
 		serveBundle(w, r, idx)
@@ -68,6 +65,10 @@ func registerDownloads(mux *http.ServeMux, idx *catalog.Index, prefix string) {
 			return
 		}
 		format := model.Format(strings.TrimPrefix(ext, "."))
+		if item.Collection == model.CollectionWorks && shelf != nil {
+			serveWork(w, r, shelf, item.ID, format, prefix)
+			return
+		}
 		if format == model.FormatTXT {
 			serveText(w, r, text.Reader{Index: idx, Prefix: prefix}, item)
 			return
@@ -84,6 +85,21 @@ func registerDownloads(mux *http.ServeMux, idx *catalog.Index, prefix string) {
 		}
 		respond(w, nil, fs.ErrNotExist)
 	})
+}
+
+func serveImage(w http.ResponseWriter, r *http.Request, data []byte, mediaType string) {
+	if data == nil {
+		respond(w, nil, fs.ErrNotExist)
+		return
+	}
+	if http.DetectContentType(data) == "image/jpeg" {
+		mediaType = "image/jpeg"
+	}
+	w.Header().Set("Content-Type", mediaType)
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Security-Policy", "sandbox")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(data))
 }
 
 func serveText(w http.ResponseWriter, r *http.Request, reader text.Reader, item model.Item) {

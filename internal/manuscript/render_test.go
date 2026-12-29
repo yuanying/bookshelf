@@ -55,6 +55,15 @@ func TestImplicitRubyUsesOnlyThePrecedingKanjiRun(t *testing.T) {
 	}
 }
 
+func TestQuoteAcceptsReadingsCopiedFromReaderOrPlainText(t *testing.T) {
+	r := render(t, draft("朝の｜海《うみ》へ。"))
+	for _, quote := range []string{"朝の海うみへ。", "朝の海（うみ）へ。"} {
+		if !r.ContainsQuote(quote) {
+			t.Errorf("rejected %s", quote)
+		}
+	}
+}
+
 func TestNavigationUsesHeadingTextWithoutMarkup(t *testing.T) {
 	r := render(t, draft("# ｜あした《あす》の［＃傍点］朝［＃傍点終わり］ & 空《そら》\n## ［＃縦中横］AB［＃縦中横終わり］"))
 	z, err := zip.NewReader(bytes.NewReader(r.EPUB), int64(len(r.EPUB)))

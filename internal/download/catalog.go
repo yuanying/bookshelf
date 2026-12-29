@@ -36,7 +36,7 @@ type Page struct {
 }
 
 func (c Catalog) files(id model.ItemID, collection model.Collection, originals []model.File) []File {
-	if collection == model.CollectionYukkuri {
+	if collection == model.CollectionYukkuri || collection == model.CollectionWorks {
 		originals = []model.File{{Format: model.FormatEPUB}}
 	}
 	files := make([]File, 0, len(originals)+1)

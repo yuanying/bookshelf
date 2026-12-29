@@ -61,6 +61,7 @@ func (r *renderer) epub(body, notes string) ([]byte, error) {
 			return nil, err
 		}
 	}
+	r.CoverName = coverName
 	cover := `<section epub:type="cover"><img src="` + coverName + `" alt="` + escape(r.Title+"　"+r.info.Author) + `"/></section>`
 	nav := `<nav epub:type="toc"><h1>目次</h1><ol><li><a href="body.xhtml">` + escape(r.Title) + `</a></li>` + r.nav.String() + `</ol></nav>`
 	spine := `<itemref idref="cover"/><itemref idref="body"/>`

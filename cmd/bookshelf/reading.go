@@ -5,9 +5,10 @@ import (
 
 	"github.com/yuanying/bookshelf/internal/catalog"
 	"github.com/yuanying/bookshelf/internal/model"
+	"github.com/yuanying/bookshelf/internal/works"
 )
 
-func registerReading(mux *http.ServeMux, idx *catalog.Index) {
+func registerReading(mux *http.ServeMux, idx *catalog.Index, shelf *works.Shelf) {
 	mux.HandleFunc("GET /api/items/{id}/neighbors", func(w http.ResponseWriter, r *http.Request) {
 		p, err := searchParams(r.URL.RawQuery)
 		if err != nil {
@@ -23,6 +24,10 @@ func registerReading(mux *http.ServeMux, idx *catalog.Index) {
 	})
 	covers := newCoverCache()
 	mux.HandleFunc("GET /api/items/{id}/cover", func(w http.ResponseWriter, r *http.Request) {
+		if id := model.ItemID(r.PathValue("id")); id.IsWork() && shelf != nil {
+			serveWorkImage(w, r, shelf, id, 0)
+			return
+		}
 		serveCover(w, r, idx, covers)
 	})
 }

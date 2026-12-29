@@ -18,9 +18,17 @@ var tokens = regexp.MustCompile(strings.Join([]string{
 	`(［＃|｜|《|》|!\[|</?[a-zA-Z]|\*\*|\]\(|^#{3,} )`, // unsupported
 }, "|"))
 
+// ContainsQuote matches the text selected in the reader, with or without
+// ruby annotations. Do not treat generated labels, alt text or notes as prose.
+func (r Result) ContainsQuote(quote string) bool {
+	compact := func(s string) string { return strings.Join(strings.Fields(s), "") }
+	q := compact(quote)
+	return q != "" && (strings.Contains(compact(r.body), q) || strings.Contains(compact(r.withReadings), q) || strings.Contains(compact(r.plainReadings), q))
+}
+
 func escape(s string) string { return html.EscapeString(s) }
 
-type lines struct{ book, preview, plain strings.Builder }
+type lines struct{ book, preview, plain, body, withReadings, plainReadings strings.Builder }
 
 func (l *lines) both(s string) { l.book.WriteString(s); l.preview.WriteString(s) }
 
@@ -68,12 +76,16 @@ func (r *renderer) convert(source string) (string, string) {
 	}
 	if r.file == bodyFile {
 		r.Text = out.plain.String()
+		r.body, r.withReadings, r.plainReadings = out.body.String(), out.withReadings.String(), out.plainReadings.String()
 	}
 	return out.book.String(), out.preview.String()
 }
 
 func (r *renderer) inline(out *lines, line string, heading bool) {
 	label := func(s string) {
+		out.body.WriteString(s)
+		out.withReadings.WriteString(s)
+		out.plainReadings.WriteString(s)
 		if heading {
 			r.nav.WriteString(escape(s))
 		}
@@ -108,7 +120,9 @@ func (r *renderer) inline(out *lines, line string, heading bool) {
 			}
 			if a != nil {
 				r.illustration(out, a, escape(alt))
-				label(alt)
+				if heading {
+					r.nav.WriteString(escape(alt))
+				}
 				continue
 			}
 		}
@@ -120,6 +134,8 @@ func (r *renderer) inline(out *lines, line string, heading bool) {
 			base, reading, _ := strings.Cut(strings.TrimSuffix(strings.TrimPrefix(value, "｜"), "》"), "《")
 			out.both(`<ruby>` + escape(base) + `<rt>` + escape(reading) + `</rt></ruby>`)
 			label(base)
+			out.withReadings.WriteString(reading)
+			out.plainReadings.WriteString("（" + reading + "）")
 			out.plain.WriteString(base + "（" + reading + "）")
 			continue
 		case strings.HasPrefix(value, "［＃傍点］"):
@@ -151,6 +167,9 @@ func (r *renderer) illustration(out *lines, a *asset, alt string) {
 		link := ""
 		if r.info.ImageURL != "" {
 			link = fmt.Sprintf(": %s/%d", r.info.ImageURL, n)
+			if r.info.ImageVersion > 0 {
+				link += fmt.Sprintf("?version=%d", r.info.ImageVersion)
+			}
 		}
 		if out.plain.Len() > 0 && !strings.HasSuffix(out.plain.String(), "\n") {
 			out.plain.WriteByte('\n')

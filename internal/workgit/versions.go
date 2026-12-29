@@ -16,10 +16,10 @@ import (
 // Version is one handoff. Withdrawn applies to the entire work, including
 // previous versions. Only the latest version determines that state.
 type Version struct {
-	Number      int
-	Commit      string
-	PublishedAt time.Time
-	Withdrawn   bool
+	Number      int       `json:"version"`
+	Commit      string    `json:"commit"`
+	PublishedAt time.Time `json:"published_at"`
+	Withdrawn   bool      `json:"withdrawn"`
 }
 
 // Keep the timestamp and sequence in the ref name so that a single ref
