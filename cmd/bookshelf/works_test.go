@@ -3,6 +3,7 @@ package main
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -145,6 +146,37 @@ func (s *workSite) publish(author, commit string) {
 	if !strings.Contains(out, `"version":`) {
 		s.t.Fatal(out)
 	}
+}
+
+func TestGitRejectsUnmappedSubjectsBeforeLookingUpTheRepository(t *testing.T) {
+	s := startWorkSite(t)
+	for _, path := range []string{"/git/a/info/refs", "/git/unknown/info/refs"} {
+		s.request("other", "GET", path, "", 401)
+	}
+}
+
+func TestPublishedTitleAndReviewCountReachTheAuthorForAcknowledgement(t *testing.T) {
+	s := startWorkSite(t)
+	s.publish("a", s.push("a", t.TempDir(), firstDraft))
+	s.request("owner", "POST", "/api/works/works:a:"+url.PathEscape(testFolder)+"/reviews", `{"version":1,"body":"ひとこと"}`, 201)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	r := httptest.NewRequestWithContext(ctx, "GET", "/notices/stream", nil)
+	r.Header.Set("Gated-Assertion", s.assertion("a"))
+	w := httptest.NewRecorder()
+	s.handler.ServeHTTP(cancelOnFlush{w, cancel}, r)
+	_, payload, _ := strings.Cut(w.Body.String(), "data: ")
+	var notice struct {
+		ID    string
+		Works []struct {
+			Title   string
+			Reviews int
+		}
+	}
+	if w.Code != 200 || json.Unmarshal([]byte(payload), &notice) != nil || len(notice.Works) != 1 || notice.Works[0].Title != "空の瓶" || notice.Works[0].Reviews != 1 {
+		t.Fatal(w.Code, w.Body)
+	}
+	s.request("a", "POST", "/notices/ack", fmt.Sprintf(`{"id":%q}`, notice.ID), 204)
 }
 
 func TestOnlyDeliveredVersionsReachTheShelf(t *testing.T) {

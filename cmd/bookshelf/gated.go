@@ -25,6 +25,7 @@ const (
 
 type protection struct {
 	authors         audience.Authors
+	author          func(http.Handler) http.Handler
 	web, files, mcp func(http.Handler) http.Handler
 }
 
@@ -44,6 +45,18 @@ func gatedProtection(mapping, relay, workAuthors string, transport http.RoundTri
 		Timeout:       5 * time.Second,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}}
+	if len(authors) != 0 {
+		protect.author = func(next http.Handler) http.Handler {
+			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				author := authors[keys.subject(r)]
+				if author == "" {
+					unauthorized(w, r)
+					return
+				}
+				next.ServeHTTP(w, r.WithContext(audience.WithViewer(r.Context(), author)))
+			})
+		}
+	}
 	protect.files = func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			sub := keys.subject(r)

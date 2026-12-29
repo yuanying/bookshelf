@@ -88,20 +88,29 @@ type Policy struct {
 // CanPreview checks an author's private namespace before opening a commit.
 // Drafts have no handoff and thus no entry in Lookup.
 func (p Policy) CanPreview(ctx context.Context, author model.WriterID) bool {
-	return p.canSee(ctx, "", Work{Author: author, State: Draft}, Preview)
+	return p.canSeeWork(ctx, "", Preview, Work{Author: author, State: Draft}, Viewer(ctx))
 }
 
 func (p Policy) CanSee(ctx context.Context, id model.ItemID, target Target) bool {
-	viewer := Viewer(ctx)
-	if viewer == "" || p.Lookup == nil || (viewer != Owner && !p.Authors.includes(viewer)) {
-		return false
-	}
-	work, err := p.Lookup(ctx, id)
-	return err == nil && p.canSee(ctx, id, work, target)
+	allowed, err := p.Check(ctx, id, target)
+	return err == nil && allowed
 }
 
-func (p Policy) canSee(ctx context.Context, id model.ItemID, work Work, target Target) bool {
+// Check preserves lookup errors for callers that must distinguish a missing
+// work from a temporary outage. Never expose these errors to a reader.
+func (p Policy) Check(ctx context.Context, id model.ItemID, target Target) (bool, error) {
 	viewer := Viewer(ctx)
+	if viewer == "" || p.Lookup == nil || (viewer != Owner && !p.Authors.includes(viewer)) {
+		return false, nil
+	}
+	work, err := p.Lookup(ctx, id)
+	if err != nil {
+		return false, err
+	}
+	return p.canSeeWork(ctx, id, target, work, viewer), nil
+}
+
+func (p Policy) canSeeWork(ctx context.Context, id model.ItemID, target Target, work Work, viewer model.WriterID) bool {
 	if !p.Authors.includes(work.Author) {
 		return false
 	}

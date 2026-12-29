@@ -146,13 +146,9 @@ func newHandlerWithBackup(idx *catalog.Index, store *reviews.Store, protect prot
 
 func shelfHandler(idx *catalog.Index, store *reviews.Store, protect protection, prefix string, daily *backup.Daily, shelf *works.Shelf) http.Handler {
 	mux := http.NewServeMux()
-	if shelf != nil && protect.files != nil {
-		mux.Handle("/git/", protect.files(shelf.Git.Handler(func(r *http.Request) string {
-			viewer := audience.Viewer(r.Context())
-			if !idx.Works.CanPreview(r.Context(), viewer) {
-				return ""
-			}
-			return string(viewer)
+	if shelf != nil && protect.author != nil {
+		mux.Handle("/git/", protect.author(shelf.Git.Handler(func(r *http.Request) string {
+			return string(audience.Viewer(r.Context()))
 		})))
 	}
 	if protect.web == nil {
@@ -176,6 +172,9 @@ func shelfHandler(idx *catalog.Index, store *reviews.Store, protect protection, 
 		files := http.NewServeMux()
 		registerDownloads(files, idx, prefix, shelf)
 		mux.Handle("/files/", protect.files(files))
+	}
+	if protect.author != nil && idx.Works.Lookup != nil {
+		mux.Handle("/notices/", protect.author(noticeHandler(store)))
 	}
 	if protect.mcp != nil {
 		mux.Handle("/mcp", protect.mcp(study.NewHandler(idx, store, prefix, shelf)))
