@@ -135,6 +135,28 @@ func TestMissingVersionRetainsQuoteWithoutMovingIt(t *testing.T) {
 	}
 }
 
+func TestOwnerCanDeleteButNotEditReviewOfMissingVersion(t *testing.T) {
+	idx, s := workStores(t)
+	visibleWorks(idx)
+	owner := workReader(t, audience.Owner)
+	s.CheckVersion = func(context.Context, model.ItemID, int, string) bool { return true }
+	r, err := s.AddWorkReview(owner, "works:b", 2, "comment", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.CheckVersion = func(_ context.Context, _ model.ItemID, v int, _ string) bool { return v == 1 }
+	if err := s.EditWorkReview(owner, "works:b", r.ID, "changed"); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("edit: %v", err)
+	}
+	if err := s.DeleteWorkReview(owner, "works:b", r.ID); err != nil {
+		t.Fatalf("delete: %v", err)
+	}
+	got, err := s.WorkReviews(owner, "works:b")
+	if err != nil || len(got.Reviews) != 0 {
+		t.Fatal(got, err)
+	}
+}
+
 func TestAuthorCannotChangeOwnersFeedback(t *testing.T) {
 	idx, s := workStores(t)
 	visibleWorks(idx)

@@ -166,11 +166,9 @@ func (s *Store) DeleteWorkReview(ctx context.Context, id model.ItemID, rid strin
 	if !s.owner(ctx, id, audience.Content) {
 		return fs.ErrNotExist
 	}
-	if err := s.checkReview(ctx, id, rid); err != nil {
-		return err
-	}
-	_, err := s.db.ExecContext(ctx, `DELETE FROM work_reviews WHERE item_id=? AND id=?`, id, rid)
-	return err
+	// A git restore can leave the review without its version. The owner
+	// can still remove it while the work itself is visible.
+	return requireReview(s.db.ExecContext(ctx, `DELETE FROM work_reviews WHERE item_id=? AND id=?`, id, rid))
 }
 
 // Reply replaces the author's single reply. An empty string removes it.
@@ -192,7 +190,10 @@ func (s *Store) Reply(ctx context.Context, id model.ItemID, rid, body string) er
 		}
 		reply, ns = body, time.Now().UnixNano()
 	}
-	res, err := s.db.ExecContext(ctx, `UPDATE work_reviews SET reply=?,replied_ns=? WHERE item_id=? AND id=?`, reply, ns, id, rid)
+	return requireReview(s.db.ExecContext(ctx, `UPDATE work_reviews SET reply=?,replied_ns=? WHERE item_id=? AND id=?`, reply, ns, id, rid))
+}
+
+func requireReview(res sql.Result, err error) error {
 	if err != nil {
 		return err
 	}
