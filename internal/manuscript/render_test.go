@@ -79,6 +79,21 @@ func TestNavigationUsesHeadingTextWithoutMarkup(t *testing.T) {
 	}
 }
 
+func TestCoverBalancesTitleAcrossColumns(t *testing.T) {
+	half := "海のむこう海のむこう"
+	f := draft("")
+	f["本文.md"].Data = []byte("---\ntitle: " + half + half + "\n---\n本文")
+	var svg struct {
+		Columns []string `xml:"text"`
+	}
+	if err := xml.Unmarshal(render(t, f).Cover.Data, &svg); err != nil {
+		t.Fatal(err)
+	}
+	if len(svg.Columns) != 3 || svg.Columns[0] != half || svg.Columns[1] != half {
+		t.Fatal(svg.Columns)
+	}
+}
+
 func TestLongTitleWrapsWithoutLosingCharacters(t *testing.T) {
 	title := strings.Repeat("海のむこう", 8)
 	f := draft("")

@@ -9,7 +9,8 @@ export type Series<T> = Match & { key: string; author: string; volumes: T[] };
 const edition = /^(完全版|新装版|決定版|特装版|合本版|電子版|文庫版|愛蔵版)$/;
 
 /** Drops the publisher label and edition notes that Kindle appends to a title. */
-export function plainTitle(title: string) {
+export function plainTitle(title: string, collection?: string) {
+  if (collection === "works") return title;
   let plain = title.normalize("NFKC").replace(/【[^】]*】/g, " ");
   for (let last = ""; last !== plain;) {
     last = plain;

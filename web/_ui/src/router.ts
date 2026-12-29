@@ -4,7 +4,7 @@ import { useEffect, useState } from "preact/hooks";
 export type Route =
   | { page: "shelf"; search: URLSearchParams }
   | { page: "item"; id: string }
-  | { page: "read"; id: string; at: string | null }
+  | { page: "read"; id: string; version?: number; review?: string; at: string | null }
   | { page: "collections"; rule: string | null; series: string | null; shelf: string | null; status: string | null }
   | { page: "reviews"; missing: boolean };
 
@@ -12,7 +12,7 @@ const filters = ["collection", "query", "author", "date_from", "date_to", "min_r
 
 export function parseRoute(params: URLSearchParams): Route {
   const item = params.get("item"), read = params.get("read"), view = params.get("view");
-  if (read) return { page: "read", id: read, at: params.get("at") };
+  if (read) return { page: "read", id: read, at: params.get("at"), version: Number(params.get("version")) || undefined, review: params.get("review") ?? undefined };
   if (item) return { page: "item", id: item };
   if (view === "collections") {
     return { page: "collections", rule: params.get("rule"), series: params.get("series"), shelf: params.get("shelf"), status: params.get("status") };
@@ -33,6 +33,8 @@ export const href = {
   },
   item: (id: string) => "/?item=" + encodeURIComponent(id),
   read: (id: string, at?: string) => "/?read=" + encodeURIComponent(id) + (at ? "&at=" + encodeURIComponent(at) : ""),
+  edition: (id: string, version: number, review?: string) =>
+    "/?" + new URLSearchParams({ read: id, version: String(version), ...(review ? { review } : {}) }),
   collections: (part?: { rule?: string; series?: string; shelf?: string; status?: string }) =>
     "/?" + new URLSearchParams({ view: "collections", ...part }),
   reviews: (missing = false) => missing ? "/?missing" : "/?view=reviews",

@@ -225,6 +225,11 @@ func TestOnlyDeliveredVersionsReachTheShelf(t *testing.T) {
 		t.Fatal(txt)
 	}
 	s.publish("a", second)
+	versions := "/api/works/" + url.PathEscape(id) + "/versions"
+	out := s.request("owner", "GET", versions, "", 200).Body.String()
+	if strings.Count(out, `"published_at":`) != 2 || strings.Contains(out, commit) || strings.Contains(out, second) {
+		t.Fatal(out)
+	}
 	if got := s.request("owner", "GET", path+".txt", "", 200).Body.String(); !strings.Contains(got, "凪") {
 		t.Fatal(got)
 	}
@@ -237,6 +242,7 @@ func TestOnlyDeliveredVersionsReachTheShelf(t *testing.T) {
 	}
 	args := fmt.Sprintf(`{"work":%q}`, testFolder)
 	s.tool("a", "withdraw_work", args)
+	s.request("owner", "GET", versions, "", 404)
 	s.request("owner", "GET", path+".epub?version=1", "", 404)
 	s.request("a", "GET", path+".epub?version=1", "", 200)
 	s.tool("a", "republish_work", args)

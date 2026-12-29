@@ -4,7 +4,7 @@ declare module "foliate-js/view.js" {
     metadata?: { title?: string | Record<string, string>; language?: string };
     toc?: TOCItem[];
     dir?: string;
-    sections: { linear?: string; size: number }[];
+    sections: { linear?: string; size: number; createDocument(): Promise<Document> }[];
   };
   export type Location = {
     cfi: string;
@@ -17,6 +17,7 @@ declare module "foliate-js/view.js" {
   export type SearchResult =
     | "done"
     | { progress: number }
+    | { cfi: string; excerpt: SearchExcerpt }
     | { label: string; subitems: { cfi: string; excerpt: SearchExcerpt }[] };
   export interface Renderer extends HTMLElement {
     getContents(): { doc: Document; overlayer: import("foliate-js/overlayer.js").Overlayer }[];
@@ -40,7 +41,9 @@ declare module "foliate-js/view.js" {
     goToFraction(fraction: number): Promise<void>;
     next(distance?: number): Promise<void>;
     prev(distance?: number): Promise<void>;
-    search(options: { query: string }): AsyncGenerator<SearchResult>;
+    getCFI(index: number, range: Range): string;
+    resolveCFI(cfi: string): { index: number; anchor(doc: Document): Range };
+    search(options: { query: string; index?: number }): AsyncGenerator<SearchResult>;
     clearSearch(): void;
     deselect(): void;
   }

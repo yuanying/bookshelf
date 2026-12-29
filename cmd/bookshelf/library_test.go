@@ -121,6 +121,18 @@ func librarySince(t *testing.T, h http.Handler, cursor int64) reviews.LibraryPag
 	return page
 }
 
+func TestReadingSyncKeepsTheEditionAtTheLastPosition(t *testing.T) {
+	h := libraryAPI(t)
+	postChanges(t, h, `{"kind":"reading","id":"works:a:sea","updated_at":"2024-01-01T00:00:00Z","value":{
+		"book":{"id":"works:a:sea","collection":"works","title":"海","authors":["甲"]},
+		"last":{"version":2,"cfi":"epubcfi(/6/4)","fraction":0.5,"label":"岸"}
+	}}`)
+	page := librarySince(t, h, 0)
+	if len(page.Changes) != 1 || !strings.Contains(string(page.Changes[0].Value), `"version":2`) {
+		t.Fatal(page)
+	}
+}
+
 func TestCursorIncludesUpdateToExistingRule(t *testing.T) {
 	h := libraryAPI(t)
 	postChanges(t, h, oldRule)

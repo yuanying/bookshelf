@@ -110,6 +110,7 @@ label { font-size: .84rem; color: var(--muted); }
 .tag { padding: 0 .5rem; font-size: .74rem; }
 
 .tabs { display: flex; gap: 1.4rem; margin-block: 1rem 1.4rem; border-bottom: 1px solid var(--line); overflow-x: auto; scrollbar-width: none; }
+.tabs[aria-label="本の種類"] { flex-wrap: wrap; gap: .2rem clamp(.5rem, 3vw, 1.4rem); }
 .tabs a { padding: .45rem .1rem; margin-bottom: -1px; border-bottom: 2px solid transparent; color: var(--muted); white-space: nowrap; font-size: .95rem; }
 .tabs [aria-current] { color: var(--ink); border-color: var(--accent); font-weight: 600; }
 
@@ -259,6 +260,12 @@ section > .quiet { margin-block: -.4rem .9rem; }
 .reviews { display: grid; gap: .8rem; }
 .review-editor { display: grid; gap: .5rem; }
 .review { padding: .8rem 1rem; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
+.reviews ul { padding-inline-start: 1.4rem; }
+.edition { padding-block: .5rem; border-bottom: 1px solid var(--line); }
+.edition input { width: 6rem; }
+.reviews blockquote, .reply { margin: .6rem 0; padding-inline-start: .8rem; border-inline-start: 2px solid var(--line); }
+.reviews blockquote { color: var(--muted); }
+.reviews, .review-editor, .review { min-width: 0; overflow-wrap: anywhere; }
 .review.mine { border-inline-start: 3px solid var(--accent); }
 .review header { margin-bottom: .35rem; }
 .writer { font-size: .9rem; }

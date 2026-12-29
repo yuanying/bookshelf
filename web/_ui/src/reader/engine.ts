@@ -1,4 +1,6 @@
 import "foliate-js/view.js";
+import { bodyIndex, selection, workFraction, workPosition } from "./work-location";
+import type { Passage } from "../works";
 import type { Location, TOCItem, View } from "foliate-js/view.js";
 import type { Locator, ReaderPrefs } from "../library";
 
@@ -79,7 +81,8 @@ export type Handlers = {
   place(place: Place): void;
   gesture(gesture: Gesture): void;
   key(event: KeyboardEvent): void;
-  selected(text: string): void;
+  selected(text: string, position?: string): void;
+  work?: { notes(open: boolean): void; passage?: Passage; missing(): void };
 };
 
 /** The text of a range as the reader sees it: without ruby readings. */
@@ -126,7 +129,12 @@ function afterSnap(act: () => void) {
 
 type Target = Pick<Locator, "cfi" | "fraction">;
 
-export async function restoreLocation(view: View, target: Target) {
+export async function restoreLocation(view: View, target: Target, work = false) {
+  if (work) {
+    const cfi = await workPosition(view, target.cfi);
+    if (!cfi || !await view.goTo(cfi)) await workFraction(view, target.fraction);
+    return;
+  }
   const resolved = target.cfi.startsWith("epubcfi(") && await view.goTo(target.cfi);
   if (!resolved || !view.book.sections[resolved.index]) await view.goToFraction(target.fraction);
 }
@@ -139,10 +147,14 @@ export async function openView(stage: HTMLElement, file: Blob, prefs: ReaderPref
 
   const boundaries = view.getSectionFractions();
   view.addEventListener("relocate", event => {
-    handlers.place(place(view, (event as CustomEvent<Location>).detail, boundaries));
+    const location = (event as CustomEvent<Location>).detail;
+    if (handlers.work && location.section?.current !== bodyIndex) return;
+    handlers.place(place(view, location, boundaries));
   });
   view.addEventListener("load", event => {
-    const { doc } = (event as CustomEvent<{ doc: Document }>).detail;
+    const { doc, index } = (event as CustomEvent<{ doc: Document; index: number }>).detail;
+    handlers.work?.notes(view.book.sections[index].linear === "no");
+    handlers.selected("");
     handlers.load?.(view, doc);
     const frame = doc.defaultView?.frameElement;
     doc.addEventListener("keydown", handlers.key);
@@ -194,14 +206,25 @@ export async function openView(stage: HTMLElement, file: Blob, prefs: ReaderPref
       turning = false;
     }, { passive: false });
     doc.addEventListener("selectionchange", () => {
-      handlers.selected(doc.getSelection()?.toString().trim() ?? "");
+      const selected = doc.getSelection();
+      if (!handlers.work) return handlers.selected(selected?.toString().trim() ?? "");
+      if (index !== bodyIndex || !selected?.rangeCount) return handlers.selected("");
+      const passage = selection(view, selected.getRangeAt(0));
+      handlers.selected(passage?.quote ?? "", passage?.position);
     });
   });
 
   // The paginator lays out on its first resize notification. If that arrives while
   // the first page is still loading, it reads a body that is not there yet.
   await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-  if (start && typeof start === "object") await restoreLocation(view, start);
+  if (handlers.work?.passage) {
+    const { position, quote } = handlers.work.passage;
+    const cfi = await workPosition(view, position, quote);
+    if (!cfi || !await view.goTo(cfi)) {
+      await view.goTo(bodyIndex);
+      handlers.work.missing();
+    }
+  } else if (start && typeof start === "object") await restoreLocation(view, start, !!handlers.work);
   else if (typeof start === "string") {
     if (!await view.goTo(start)) await view.init({ showTextStart: false });
   } else if (start !== null && start > 0) await view.goTo(start);

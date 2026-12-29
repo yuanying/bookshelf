@@ -13,6 +13,8 @@ import { neighbors, storyHref, type Neighbors } from "../queue";
 import { goBack, href, navigate } from "../router";
 import { plainTitle, volumeLabel } from "../series";
 import { applyPrefs, flattenTOC, openView, restoreLocation, themes, type Gesture, type Place } from "./engine";
+import { WorkReviews, feedback, workURL, type Passage } from "../works";
+import { bodyIndex, workFraction } from "./work-location";
 import { Icon } from "./icons";
 import { linkStories } from "./story-links";
 import { MarksPanel, ReviewPanel, SearchPanel, SettingsPanel, TOCPanel } from "./panels";
@@ -68,18 +70,32 @@ function onPage(mark: Bookmark, place: Place) {
   }
 }
 
-export function Reader({ id, at }: { id: string; at: string | null }) {
+export function Reader({ id, at, version, review }: { id: string; at: string | null; version?: number; review?: string }) {
   const result = useRequest(itemURL(id), item);
+  const comments = useRequest(review ? workURL(id) + "/reviews" : null, feedback);
   if (result.kind === "loading") return <p role="status" className="reader-note">本を開いています…</p>;
   if (result.kind === "error") return <p role="alert" className="reader-note">{result.message} <a href="/">本棚に戻る</a></p>;
   const url = readableURL(result.data);
   if (!url) {
     return <p className="reader-note">この本はここでは読めません。<a href={href.item(id)}>詳細に戻る</a></p>;
   }
-  return <Book key={id} book={result.data} url={url} at={at} />;
+  const edition = result.data.version && (version ?? result.data.version);
+  let passage: Passage | undefined;
+  if (review) {
+    if (comments.kind === "loading") return <p role="status">感想を読み込んでいます…</p>;
+    const entry = comments.kind === "ready" && comments.data.reviews.find(e => e.id === review && e.version === edition);
+    if (!entry || entry.version_missing || !entry.quote || !entry.position) {
+      return <p role="alert">引用した版を開けません。<a href={href.item(id)}>詳細に戻る</a></p>;
+    }
+    passage = { quote: entry.quote, position: entry.position };
+  }
+  return <Book key={JSON.stringify([id, edition, review])} book={result.data} url={edition ? url + "?version=" + edition : url}
+    version={edition} at={at} passage={passage} />;
 }
 
-function Book({ book, url, at }: { book: Item; url: string; at: string | null }) {
+function Book({ book, url, at, version, passage }: {
+  book: Item; url: string; at: string | null; version?: number; passage?: Passage;
+}) {
   const id = book.id;
   const brief = toBrief(book);
   const story = book.collection === "yukkuri";
@@ -96,6 +112,11 @@ function Book({ book, url, at }: { book: Item; url: string; at: string | null })
   const [chrome, setChrome] = useState(true);
   const [pending, setPending] = useState<Quote>();
   const [selected, setSelected] = useState("");
+  const [position, setPosition] = useState<string>();
+  const [quoted, setQuoted] = useState<Passage>();
+  const [notes, setNotes] = useState(false);
+  const [missing, setMissing] = useState(false);
+  const [previous] = useState(reading?.last?.version);
   const [ended, setEnded] = useState(false);
   const [around, setAround] = useState<Neighbors | null>(null);
   const [view, setView] = useState<View | null>(null);
@@ -109,7 +130,7 @@ function Book({ book, url, at }: { book: Item; url: string; at: string | null })
   const marksHere = place ? (reading?.bookmarks ?? []).filter(mark => onPage(mark, place)) : [];
 
   useEffect(() => {
-    document.title = plainTitle(book.title) + " · 本棚";
+    document.title = plainTitle(book.title, book.collection) + " · 本棚";
     return () => { document.title = "本棚"; };
   }, [book.title]);
 
@@ -141,7 +162,7 @@ function Book({ book, url, at }: { book: Item; url: string; at: string | null })
       queued.current = direction;
       return;
     }
-    if (direction === "next" && view.renderer.atEnd) {
+    if (!notes && direction === "next" && view.renderer.atEnd) {
       setEnded(true);
       return;
     }
@@ -159,14 +180,15 @@ function Book({ book, url, at }: { book: Item; url: string; at: string | null })
   }
 
   function toggleBookmark() {
-    if (!place) return;
+    if (!place || notes) return;
     if (marksHere.length > 0) marksHere.forEach(mark => removeBookmark(id, mark.id));
-    else addBookmark(brief, { cfi: place.cfi, fraction: place.fraction, label: place.label || plainTitle(book.title) }, place.excerpt);
+    else addBookmark(brief, { version, cfi: place.cfi, fraction: place.fraction, label: place.label || plainTitle(book.title, book.collection) }, place.excerpt);
   }
 
   function quote() {
     const lines = selected.split(/\n+/).map(line => "> " + line.trim()).join("\n");
-    setPending({ text: lines, consumed: () => setPending(undefined) });
+    if (version && position) setQuoted({ quote: selected, position });
+    else setPending({ text: lines, consumed: () => setPending(undefined) });
     view?.deselect();
     setSelected("");
     setPanel("review");
@@ -227,22 +249,27 @@ function Book({ book, url, at }: { book: Item; url: string; at: string | null })
       event.preventDefault();
     };
     addEventListener("keydown", key);
-    const target = at?.startsWith("toc:") ? at.slice(4)
+    const target = !version && at?.startsWith("toc:") ? at.slice(4)
       : at ? reading?.bookmarks.find(mark => mark.cfi === at) ?? { cfi: at, fraction: reading?.last?.fraction ?? 0 }
-      : reading?.last;
-    const start = last.current ?? target ?? (story ? 1 : null);
+      : version && version !== book.version ? undefined : reading?.last;
+    const start = last.current ?? target ?? (version ? bodyIndex : story ? 1 : null);
     openView(host, file, prefs, start, {
       place(next) {
         if (!current) return;
         last.current = next;
         setPlace(next);
         setEnded(false);
-        moved(brief, { cfi: next.cfi, fraction: next.fraction, label: next.label });
+        moved(brief, { version, cfi: next.cfi, fraction: next.fraction, label: next.label });
       },
       gesture,
       key,
       load: story ? linkStories : undefined,
-      selected: text => { if (current) setSelected(text); },
+      work: version ? {
+        notes: open => { if (current) { setNotes(open); setEnded(false); } },
+        passage: last.current ? undefined : passage,
+        missing: () => { if (current) setMissing(true); },
+      } : undefined,
+      selected: (text, cfi) => { if (current) { setSelected(text); setPosition(cfi); } },
     }).then(opened => {
       opening = opened;
       if (!current) {
@@ -250,7 +277,7 @@ function Book({ book, url, at }: { book: Item; url: string; at: string | null })
         return;
       }
       setView(opened);
-      if (at) navigate(href.read(id), { replace: true });
+      if (at) navigate(version ? href.edition(id, version) : href.read(id), { replace: true });
     }, () => {
       if (current) setError("この EPUB を開けませんでした。原本をダウンロードして別のアプリで確かめてください。");
     });
@@ -279,8 +306,9 @@ function Book({ book, url, at }: { book: Item; url: string; at: string | null })
       <header className="reader-top">
         <button className="icon-button" aria-label="戻る" title="戻る" onClick={() => goBack(href.item(id))}><Icon name="back" /></button>
         <a className="reader-title" href={href.item(id)} title="本の詳細">
-          <strong>{plainTitle(book.title)}</strong>
-          <span>{story ? book.authors?.join("、") || "匿名" : place?.label}</span>
+          <strong>{plainTitle(book.title, book.collection)}</strong>
+          {version ? <span className="edition-label">第{version}版{version !== book.version ? ` · 最新は第${book.version}版` :
+            previous && previous < version ? " · 新しい版" : ""}</span> : <span>{story ? book.authors?.join("、") || "匿名" : place?.label}</span>}
         </a>
         <SyncStatus />
         <nav className="reader-tools" aria-label="読書の道具">
@@ -288,7 +316,7 @@ function Book({ book, url, at }: { book: Item; url: string; at: string | null })
             <button key={name} className="icon-button" aria-pressed={panel === name} aria-label={panels[name]} title={panels[name]}
               onClick={() => setPanel(panel === name ? null : name)}><Icon name={name} /></button>
           ))}
-          <button className="icon-button ribbon-button" aria-pressed={marksHere.length > 0} disabled={!place}
+          <button className="icon-button ribbon-button" aria-pressed={marksHere.length > 0} disabled={!place || notes}
             aria-label={marksHere.length > 0 ? "この頁のしおりを外す" : "この頁にしおりを挟む"}
             title={marksHere.length > 0 ? "この頁のしおりを外す (b)" : "この頁にしおりを挟む (b)"} onClick={toggleBookmark}>
             <Icon name="ribbon" />
@@ -305,15 +333,23 @@ function Book({ book, url, at }: { book: Item; url: string; at: string | null })
             {file ? "組版しています…" : `本を取り寄せています… ${received ? Math.round(received * 100) + "%" : ""}`}
           </p>}
           {error && <p role="alert" className="reader-note">{error} <a href={href.item(id)}>詳細に戻る</a></p>}
-          {selected && <div className="selection-bar">
+          {notes && <div className="selection-bar">
+            <button className="button small primary" onClick={() => { if (view && place) void restoreLocation(view, place, true); }}>本文に戻る</button>
+          </div>}
+          {missing && <div role="status" className="end-card">
+            <p>引用した行を特定できないため、この版の先頭を開きました。</p>
+            <blockquote className="prose">{passage?.quote}</blockquote>
+            <button className="button small" onClick={() => setMissing(false)}>閉じる</button>
+          </div>}
+          {!notes && selected && <div className="selection-bar">
             <button className="button small primary" onClick={quote}>引用して感想へ</button>
             <button className="button small" onClick={() => {
-              if (place) addBookmark(brief, { cfi: place.cfi, fraction: place.fraction, label: place.label || plainTitle(book.title) }, selected.slice(0, 48));
+              if (place) addBookmark(brief, { version, cfi: place.cfi, fraction: place.fraction, label: place.label || plainTitle(book.title, book.collection) }, selected.slice(0, 48));
               view?.deselect();
               setSelected("");
             }}>しおりにする</button>
           </div>}
-          {(ended || atEnd) && view && <aside className="end-card" data-open={ended ? "" : undefined} aria-label="読み終わり">
+          {!notes && !missing && !selected && (ended || (atEnd && !version)) && view && <aside className="end-card" data-open={ended ? "" : undefined} aria-label="読み終わり">
             <p className="end-title">{story ? "この話はここまで" : "この本はここまで"}</p>
             <div className="row">
               <button className="button small" aria-pressed={finished}
@@ -336,9 +372,11 @@ function Book({ book, url, at }: { book: Item; url: string; at: string | null })
             {panel === "toc" && <TOCPanel items={flattenTOC(view?.book.toc)} current={place?.label ?? ""}
               go={target => { void view?.goTo(target); if (!wide) setPanel(null); }} />}
             {panel === "marks" && <MarksPanel bookID={id} marks={reading?.bookmarks ?? []} here={marksHere}
-              toggle={toggleBookmark} go={mark => { if (view) void restoreLocation(view, mark); if (!wide) setPanel(null); }} />}
-            {panel === "search" && view && <SearchPanel view={view} close={() => { if (!wide) setPanel(null); }} />}
-            {panel === "review" && <ReviewPanel id={id} story={story} quote={pending} />}
+              toggle={toggleBookmark} go={mark => { if (view) void restoreLocation(view, mark, !!version); if (!wide) setPanel(null); }} />}
+            {panel === "search" && view && <SearchPanel view={view} index={version ? bodyIndex : undefined} close={() => { if (!wide) setPanel(null); }} />}
+            {panel === "review" && (version
+              ? <WorkReviews id={id} version={version} panel passage={quoted} consumed={() => setQuoted(undefined)} />
+              : <ReviewPanel id={id} story={story} quote={pending} />)}
             {panel === "settings" && <SettingsPanel prefs={prefs} />}
           </div>
         </aside>}
@@ -351,7 +389,11 @@ function Book({ book, url, at }: { book: Item; url: string; at: string | null })
           <span className="visually-hidden">読んでいる位置</span>
           <input type="range" min="0" max="1000" dir={vertical ? "rtl" : "ltr"} disabled={!view}
             value={Math.round((place?.fraction ?? 0) * 1000)}
-            onChange={event => { void view?.goToFraction(Number(event.currentTarget.value) / 1000); }} />
+            onChange={event => {
+              const value = Number(event.currentTarget.value) / 1000;
+              if (version && view) void workFraction(view, value);
+              else void view?.goToFraction(value);
+            }} />
         </label>
         <span className="reader-percent">{percent}%{story && around && <> · {around.position} / {around.total}</>}</span>
         {story && <button className="button small" disabled={!around?.next} onClick={nextStory} title="次の話 (])">次の話</button>}

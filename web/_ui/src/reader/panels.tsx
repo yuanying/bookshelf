@@ -64,7 +64,7 @@ export function MarksPanel({ bookID, marks, here, toggle, go }: {
 
 type Found = { label: string; hits: { cfi: string; excerpt: SearchExcerpt }[] };
 
-export function SearchPanel({ view, close }: { view: View; close: () => void }) {
+export function SearchPanel({ view, index, close }: { view: View; index?: number; close: () => void }) {
   const [query, setQuery] = useState("");
   const [asked, setAsked] = useState("");
   const [found, setFound] = useState<Found[]>([]);
@@ -75,9 +75,13 @@ export function SearchPanel({ view, close }: { view: View; close: () => void }) 
     setFound([]);
     setState("searching");
     (async () => {
-      for await (const result of view.search({ query: asked })) {
+      const hits: Found["hits"] = [];
+      for await (const result of view.search({ query: asked, index })) {
         if (!current) return;
-        if (result === "done") setState("done");
+        if (result === "done") {
+          if (hits.length) setFound([{ label: "", hits }]);
+          setState("done");
+        } else if ("cfi" in result) hits.push(result);
         else if ("subitems" in result) setFound(list => [...list, { label: result.label, hits: result.subitems }]);
       }
     })().catch(() => { if (current) setState("done"); });

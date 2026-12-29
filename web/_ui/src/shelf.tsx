@@ -1,11 +1,11 @@
 import { useState } from "preact/hooks";
 import { parse } from "valibot";
 import {
-  collectionNames, collections, forget, load, message, page, request, scan, useRequest, type Collection, type Hit, type Page,
+  collectionNames, collections, forget, item, itemURL, load, message, page, request, scan, useRequest, type Collection, type Hit, type Page,
 } from "./api";
 import { forgetBooks, useBooks } from "./books";
 import { bundleHref } from "./bundle";
-import { statusNames, useLibrary, usePreference, type Library } from "./library";
+import { statusNames, useLibrary, usePreference, type Library, type Reading } from "./library";
 import { BookRow, BookTile, Cover, Empty, Progress } from "./parts";
 import { href, navigate } from "./router";
 import { plainTitle, type Series } from "./series";
@@ -18,6 +18,7 @@ function withParam(search: URLSearchParams, name: string, value: string) {
   if (value) params.set(name, value);
   else params.delete(name);
   if (params.get("collection") !== "yukkuri") params.delete("min_rating");
+  if (name === "collection" && value === "works") params.set("sort", "date");
   return href.shelf(params);
 }
 
@@ -120,6 +121,7 @@ function Results({ search, limit, view, library }: {
   }
   return (
     <>
+      {first.data.works_error && <p role="alert">住人の作品を読めませんでした（{first.data.works_error}）</p>}
       <p className="quiet result-count">{items.length} 件を表示{next ? "（続きあり）" : ""}</p>
       {items.length === 0 && <Empty>条件に合う本がありません。</Empty>}
       {items.length > 0 && search.get("collection") === "yukkuri" && <Bundle search={search} />}
@@ -135,9 +137,29 @@ function Results({ search, limit, view, library }: {
   );
 }
 
-function ContinueReading({ library }: { library: Library }) {
+function ContinueCard({ record, works }: { record: Reading; works?: Page }) {
+  const work = record.book.collection === "works";
+  const hit = work && works?.items.find(book => book.id === record.book.id);
+  const result = useRequest(work && !hit && works?.next_cursor ? itemURL(record.book.id) : null, item);
+  const book = !work ? record.book : hit || (result.kind === "ready" ? result.data : null);
+  if (!book) return null;
+  return <li>
+    <a className="continue-card" href={href.read(book.id)}>
+      <Cover book={book} width={160} />
+      <span className="continue-text">
+        <strong className="tile-title">{plainTitle(book.title, book.collection)}</strong>
+        <span className="quiet">{record.last?.label || book.authors?.join("、")}</span>
+        <Progress reading={record} />
+        {record.bookmarks.length > 0 && <span className="quiet">しおり {record.bookmarks.length}</span>}
+      </span>
+    </a>
+  </li>;
+}
+
+function ContinueReading({ library, works }: { library: Library; works?: Page }) {
   const reading = Object.values(library.readings)
     .filter(record => record.status === "reading" && record.opened)
+    .filter(record => record.book.collection !== "works" || works?.next_cursor || works?.items.some(book => book.id === record.book.id))
     .sort((a, b) => (b.opened ?? "").localeCompare(a.opened ?? ""))
     .slice(0, 4);
   if (reading.length === 0) return null;
@@ -145,19 +167,7 @@ function ContinueReading({ library }: { library: Library }) {
     <section className="shelf-section" aria-labelledby="continue">
       <h2 className="section-title" id="continue">続きから読む</h2>
       <ul className="continue" role="list">
-        {reading.map(record => (
-          <li key={record.book.id}>
-            <a className="continue-card" href={href.read(record.book.id)}>
-              <Cover book={record.book} width={160} />
-              <span className="continue-text">
-                <strong className="tile-title">{plainTitle(record.book.title)}</strong>
-                <span className="quiet">{record.last?.label || record.book.authors.join("、")}</span>
-                <Progress reading={record} />
-                {record.bookmarks.length > 0 && <span className="quiet">しおり {record.bookmarks.length}</span>}
-              </span>
-            </a>
-          </li>
-        ))}
+        {reading.map(record => <ContinueCard key={record.book.id} record={record} works={works} />)}
       </ul>
     </section>
   );
@@ -181,6 +191,7 @@ export function SeriesTile({ series, library }: { series: Series<Hit>; library: 
 
 function Home({ library, revision }: { library: Library; revision: number }) {
   const { books, error } = useBooks(revision);
+  const works = useRequest("/api/search?collection=works&sort=date&limit=12", page);
   const stories = useRequest("/api/search?collection=yukkuri&sort=rating&limit=8", page);
   if (error) return <p role="alert">{error}</p>;
   if (!books) return <p role="status" className="quiet">本棚を読み込んでいます…</p>;
@@ -193,7 +204,18 @@ function Home({ library, revision }: { library: Library; revision: number }) {
   return (
     <>
       {stories.kind === "ready" && stories.data.backup_error && <p role="alert">バックアップに失敗しました：{stories.data.backup_error}</p>}
-      <ContinueReading library={library} />
+      {works.kind === "error" && <p role="alert">{works.message}</p>}
+      {works.kind === "ready" && works.data.works_error && <p role="alert">住人の作品を読めませんでした（{works.data.works_error}）</p>}
+      <ContinueReading library={library} works={works.kind === "ready" ? works.data : undefined} />
+      {works.kind === "ready" && works.data.items.length > 0 && <section className="shelf-section" aria-labelledby="shelf-works">
+        <h2 className="section-title" id="shelf-works">
+          <a href={href.shelf({ collection: "works", sort: "date" })}>住人の作品</a>
+        </h2>
+        <ul className="grid" role="list">
+          {works.data.items.map(book => <li key={book.id}><BookTile book={book} reading={library.readings[book.id]} /></li>)}
+        </ul>
+        {works.data.next_cursor && <p className="more"><a href={href.shelf({ collection: "works", sort: "date" })}>すべての作品</a></p>}
+      </section>}
       {kindle.length > 0 && <section className="shelf-section" aria-labelledby="shelf-kindle">
         <h2 className="section-title" id="shelf-kindle">
           <a href={href.shelf({ collection: "kindle" })}>Kindle の小説</a> <span className="count">{kindle.length}</span>

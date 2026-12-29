@@ -1,10 +1,10 @@
 import { useEffect, useState } from "preact/hooks";
 import * as v from "valibot";
 
-export const collections = ["kindle", "narou", "yukkuri"] as const;
+export const collections = ["kindle", "narou", "yukkuri", "works"] as const;
 export type Collection = typeof collections[number];
 export const collectionNames: Record<Collection, string> = {
-  kindle: "Kindle", narou: "なろう", yukkuri: "ゆっくり",
+  kindle: "Kindle", narou: "なろう", yukkuri: "ゆっくり", works: "住人の作品",
 };
 const file = v.object({ format: v.picklist(["epub", "mobi"]), url: v.string() });
 const hit = v.object({
@@ -19,10 +19,14 @@ const hit = v.object({
   cover: v.optional(v.string()),
 });
 export type Hit = v.InferOutput<typeof hit>;
-export const page = v.object({ backup_error: v.optional(v.string()), yukkuri_error: v.optional(v.string()), items: v.array(hit), next_cursor: v.optional(v.string()) });
+export const page = v.object({ works_error: v.optional(v.string()), backup_error: v.optional(v.string()), yukkuri_error: v.optional(v.string()), items: v.array(hit), next_cursor: v.optional(v.string()) });
 export type Page = v.InferOutput<typeof page>;
 export const item = v.object({
   ...hit.entries,
+  version: v.optional(v.number()),
+  theme: v.optional(v.string()),
+  contest: v.optional(v.string()),
+  series: v.optional(v.string()),
   publisher: v.optional(v.string()),
   synopsis: v.optional(v.string()),
   sub: v.optional(v.string()),
@@ -31,6 +35,8 @@ export const item = v.object({
 });
 export type Item = v.InferOutput<typeof item>;
 export const review = v.object({
+  review_id: v.optional(v.string()),
+  version: v.optional(v.number()),
   item_id: v.string(),
   writer_id: v.string(),
   body: v.string(),
@@ -57,23 +63,29 @@ export function itemURL(id: string) {
   return "/api/items/" + encodeURIComponent(id);
 }
 
-/** The EPUB the reader opens: the original, or one yukkuri story bound as a book. */
+/** The original EPUB or a generated story. The reader pins a work to its edition. */
 export function readableURL(book: Hit) {
   return book.files?.find(file => file.format === "epub")?.url ?? null;
 }
 
-class ApiError extends Error {}
+export class ApiError extends Error {
+  constructor(message: string, readonly status?: number) { super(message); }
+}
 
 export async function request(url: string, options?: RequestInit) {
   const response = await fetch(url, options);
   if (response.ok) return response;
   switch (response.status) {
-    case 400: throw new ApiError(options?.method === "PUT"
-      ? "感想は空白だけにせず、64 KiB 以内で入力してください。"
-      : "検索条件を確認してください。");
+    case 400:
+      if (url.startsWith("/api/works/")) throw new ApiError("感想・引用の内容と長さ、点数の範囲を確認してください。");
+      throw new ApiError(options?.method === "PUT"
+        ? "感想は空白だけにせず、64 KiB 以内で入力してください。"
+        : "検索条件を確認してください。");
     case 401: throw new ApiError("認証が必要です。ログインしてから開き直してください。");
     case 404: throw new ApiError("本が見つかりません。");
-    case 409: throw new ApiError("すでに索引を読み直しています。");
+    case 409:
+      if (url === "/api/contests") throw new ApiError("候補が変わりました。もう一度確認してください。", 409);
+      throw new ApiError("すでに索引を読み直しています。");
     default: throw new ApiError("本棚に接続できません。時間をおいてもう一度お試しください。");
   }
 }
@@ -112,25 +124,35 @@ export function forget(prefix: string) {
   for (const url of answers.keys()) if (url.startsWith(prefix)) answers.delete(url);
 }
 
-export function useRequest<T>(url: string | null, schema: v.GenericSchema<unknown, T>) {
+// A handoff or withdrawal can change which edition is readable between screens.
+function cacheable(url: string) {
+  if (url.startsWith("/api/search?")) {
+    const collection = new URLSearchParams(url.split("?")[1]).get("collection");
+    return collection && collection !== "works";
+  }
+  if (url.startsWith("/api/items/")) return !url.startsWith("/api/items/works%3A");
+  return url.startsWith("/api/authors?");
+}
+
+export function useRequest<T>(url: string | null, schema: v.GenericSchema<unknown, T>, revision = 0) {
   const initial = (): Resource<T> => url && answers.has(url)
     ? { kind: "ready", data: answers.get(url) as T } : { kind: "loading" };
-  const [state, setState] = useState<{ url: string | null; resource: Resource<T> }>(() => ({ url, resource: initial() }));
+  const [state, setState] = useState<{ url: string | null; revision: number; resource: Resource<T> }>(() => ({ url, revision, resource: initial() }));
   useEffect(() => {
     if (!url) return;
     const controller = new AbortController();
     const { signal } = controller;
     load(url, schema, signal)
       .then(data => {
-        answers.set(url, data);
-        if (!signal.aborted) setState({ url, resource: { kind: "ready", data } });
+        if (cacheable(url)) answers.set(url, data);
+        if (!signal.aborted) setState({ url, revision, resource: { kind: "ready", data } });
       })
       .catch(error => {
-        if (!signal.aborted) setState({ url, resource: { kind: "error", message: message(error) } });
+        if (!signal.aborted) setState({ url, revision, resource: { kind: "error", message: message(error) } });
       });
     return () => controller.abort();
-  }, [url, schema]);
-  return state.url === url ? state.resource : initial();
+  }, [url, schema, revision]);
+  return state.url === url && state.revision === revision ? state.resource : initial();
 }
 
 export function formatDate(date: string) {

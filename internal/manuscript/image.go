@@ -8,6 +8,7 @@ import (
 	_ "image/jpeg"
 	_ "image/png"
 	"strings"
+	"unicode/utf8"
 
 	_ "golang.org/x/image/webp"
 )
@@ -23,7 +24,7 @@ type asset struct {
 func titleCover(title, author string) Image {
 	var svg strings.Builder
 	svg.WriteString(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 900"><rect width="600" height="900" fill="#f6f2e7"/>`)
-	// Reserve three 17-character columns for the title and one for the author.
+	// Keep the type large on thumbnails, within a 780-unit title area.
 	columns := func(s string, x, y, size, rows, maxCols int) {
 		chars := []rune(s)
 		if len(chars) > rows*maxCols {
@@ -37,8 +38,19 @@ func titleCover(title, author string) Image {
 			x -= size * 3 / 2
 		}
 	}
-	columns(title, 415, 60, 42, 17, 3)
-	columns(author, 150, 240, 28, 21, 1)
+	length := min(utf8.RuneCountInString(title), 51)
+	count, size := 1, 96
+	switch {
+	case length > 26:
+		count, size = 3, 56
+	case length > 10:
+		count, size = 2, 72
+	}
+	rows := max(1, (length+count-1)/count)
+	size = min(size, 780/rows)
+	columns(title, 390+(count-1)*size*3/4, 60, size, rows, count)
+	nameLength := max(1, min(utf8.RuneCountInString(author), 21))
+	columns(author, 130, 240, min(56, 600/nameLength), 21, 1)
 	svg.WriteString("</svg>")
 	return Image{"image/svg+xml", []byte(svg.String())}
 }
