@@ -10,6 +10,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/yuanying/bookshelf/internal/audience"
 	"github.com/yuanying/bookshelf/internal/catalog"
 	"github.com/yuanying/bookshelf/internal/model"
 	"github.com/yuanying/bookshelf/internal/storage"
@@ -37,9 +38,14 @@ func Writer(ctx context.Context) model.WriterID {
 type Store struct {
 	db    *sql.DB
 	index *catalog.Index
+
+	// CheckVersion checks delivery, and, for a nonempty quote, that it is from the body.
+	CheckVersion func(ctx context.Context, id model.ItemID, version int, quote string) bool
+	// RecordChange queues a notice in the same transaction as a review or score change.
+	RecordChange func(context.Context, *sql.Tx, model.ItemID) error
 }
 
-const schema = librarySchema + `
+const schema = workSchema + librarySchema + `
 CREATE TABLE IF NOT EXISTS reviews (
  item_id TEXT NOT NULL,
  writer_id TEXT NOT NULL,
@@ -101,7 +107,9 @@ func (s *Store) Delete(ctx context.Context, id model.ItemID) error {
 
 type Entry struct {
 	model.Review
-	ItemMissing bool `json:"item_missing"`
+	ItemMissing bool   `json:"item_missing"`
+	ReviewID    string `json:"review_id,omitempty"`
+	Version     int    `json:"version,omitempty"`
 }
 
 func (s *Store) ByItem(ctx context.Context, id model.ItemID) ([]Entry, error) {
@@ -130,8 +138,11 @@ func (s *Store) list(ctx context.Context, filter, value string) ([]Entry, error)
 	if Writer(ctx) == "" {
 		return nil, ErrNoWriter
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT item_id, writer_id, body, updated_ns FROM reviews WHERE `+filter+`
-		ORDER BY updated_ns DESC, item_id, writer_id`, value)
+	rows, err := s.db.QueryContext(ctx, `SELECT * FROM (
+ SELECT item_id, writer_id, body, updated_ns, '' AS review_id, 0 AS version FROM reviews
+ UNION ALL
+ SELECT item_id, ?, body, updated_ns, id, version FROM work_reviews
+ ) WHERE `+filter+` ORDER BY updated_ns DESC, item_id, writer_id, review_id`, audience.Owner, value)
 	if err != nil {
 		return nil, err
 	}
@@ -141,7 +152,7 @@ func (s *Store) list(ctx context.Context, filter, value string) ([]Entry, error)
 	for rows.Next() {
 		var entry Entry
 		var ns int64
-		if err := rows.Scan(&entry.ItemID, &entry.WriterID, &entry.Body, &ns); err != nil {
+		if err := rows.Scan(&entry.ItemID, &entry.WriterID, &entry.Body, &ns, &entry.ReviewID, &entry.Version); err != nil {
 			return nil, err
 		}
 		entry.UpdatedAt = time.Unix(0, ns).UTC()
