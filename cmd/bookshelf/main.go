@@ -57,6 +57,7 @@ func main() {
 		log.Fatal(err)
 	}
 	idx.Works.Authors = protect.authors
+	idx.Works.Shared = store.Shared
 	if err := scanBooks(idx); err != nil {
 		log.Fatal(err)
 	}
@@ -142,6 +143,7 @@ func newHandlerWithBackup(idx *catalog.Index, store *reviews.Store, protect prot
 		registerText(api, idx)
 		registerReading(api, idx)
 		registerReviews(api, store)
+		registerWorkReviews(api, store)
 		registerLibrary(api, store)
 		mux.Handle("/api/", protect.web(api))
 	}

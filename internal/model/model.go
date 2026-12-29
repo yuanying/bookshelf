@@ -63,6 +63,29 @@ type Item struct {
 	Subtitle    string     `json:"sub,omitempty"`
 }
 
+// WorkReview keeps the original quote and version even when the body changes.
+type WorkReview struct {
+	ID             string    `json:"id"`
+	ItemID         ItemID    `json:"item_id"`
+	Version        int       `json:"version"`
+	Quote          string    `json:"quote,omitempty"`
+	Position       string    `json:"position,omitempty"`
+	Body           string    `json:"body"`
+	UpdatedAt      time.Time `json:"updated_at"`
+	Reply          *Reply    `json:"reply,omitempty"`
+	VersionMissing bool      `json:"version_missing,omitempty"`
+}
+
+type Reply struct {
+	Body      string    `json:"body"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+type WorkScore struct {
+	Version int `json:"version"`
+	Score   int `json:"score"`
+}
+
 // Review is unique per item and writer. UpdatedAt records the latest write.
 type Review struct {
 	ItemID    ItemID    `json:"item_id"`
