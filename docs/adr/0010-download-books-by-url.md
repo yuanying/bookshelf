@@ -27,6 +27,8 @@
 
 ## Related ADRs
 
+- Superseded in part by: [ADR-0015 住人の作品を見せる相手を一か所で判定する](0015-limit-who-sees-resident-works.md)
+- Related: [ADR-0016 住人の原稿を縦書き EPUB に変換し、覚え書きを読む順から外す](0016-render-resident-works.md)
 - Supersedes in part: [ADR-0005 の Decision 項 1（家との契約）](0005-serve-mcp-in-study.md) の道具と原本の相対パス
 - Supersedes in part: [ADR-0006 の Decision 項 3（ダウンロード）](0006-gate-web-access.md) の取得先
 - Supersedes in part: [ADR-0008 の Decision 項 2（生成と配布）](0008-bundle-yukkuri-epub.md) の取得先

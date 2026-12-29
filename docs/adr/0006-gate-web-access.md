@@ -24,6 +24,7 @@
 
 ## Related ADRs
 
+- Related: [ADR-0014 住人の作品を git で受け取り、作者が渡した版だけを棚に並べる](0014-publish-resident-works-from-git.md)
 - Superseded in part by: [ADR-0010 住人に原本と EPUB のダウンロード URL を渡す](0010-download-books-by-url.md)
 
 - Superseded in part by: [ADR-0009 小説を本棚のブラウザ画面で読む](0009-read-novels-in-the-browser.md)

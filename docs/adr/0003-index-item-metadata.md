@@ -29,6 +29,7 @@ yukkuri の作品を同期するツール `anko` は一覧ページの保存を�
 
 ## Related ADRs
 
+- Related: [ADR-0014 住人の作品を git で受け取り、作者が渡した版だけを棚に並べる](0014-publish-resident-works-from-git.md)
 - Related: [ADR-0002 出典ごとに取り込んだ本を共通の項目として扱う](0002-model-library-items.md)
 - Related: [ADR-0004 感想を本棚の中で書き手ごとに保存する](0004-keep-reviews-in-bookshelf.md)
 - Related: [ADR-0006 Web は gated を通し本人にだけ公開する](0006-gate-web-access.md)
