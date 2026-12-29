@@ -10,7 +10,7 @@ import (
 // Consume whole constructs, not pairs of independent opening/closing tags.
 // An unmatched delimiter makes the line literal, including any nested markup.
 var tokens = regexp.MustCompile(strings.Join([]string{
-	`｜[^｜《》［］!]+《[^｜《》［］!]+》`,
+	`(?:｜[^｜《》［］!]+|[\p{Han}々〆ヶ]+)《[^｜《》［］!]+》`,
 	`［＃傍点］[^［］｜《》!]+［＃傍点終わり］`,
 	`［＃縦中横］[^［］｜《》!]+［＃縦中横終わり］`,
 	`!\[[^\[\]]*\]\([^()]*\)`,
@@ -48,16 +48,17 @@ func (r *renderer) convert(source string) (string, string) {
 				tag = fmt.Sprintf("h%d", len(hashes))
 				heading++
 				id := fmt.Sprintf("h%d", heading)
-				attr = ` id="` + id + `"`
 				if r.file == bodyFile {
-					fmt.Fprintf(&r.nav, `<li><a href="body.xhtml#%s">%s</a></li>`, id, escape(line))
-				} else {
-					attr = ""
+					attr = ` id="` + id + `"`
+					fmt.Fprintf(&r.nav, `<li><a href="body.xhtml#%s">`, id)
 				}
 				out.plain.WriteString("# ")
 			}
 			out.both("<" + tag + attr + ">")
-			r.inline(&out, line)
+			r.inline(&out, line, attr != "")
+			if attr != "" {
+				r.nav.WriteString("</a></li>")
+			}
 			out.both("</" + tag + ">")
 			if !strings.HasSuffix(out.plain.String(), "\n") {
 				out.plain.WriteByte('\n')
@@ -71,7 +72,12 @@ func (r *renderer) convert(source string) (string, string) {
 	return out.book.String(), out.preview.String()
 }
 
-func (r *renderer) inline(out *lines, line string) {
+func (r *renderer) inline(out *lines, line string, heading bool) {
+	label := func(s string) {
+		if heading {
+			r.nav.WriteString(escape(s))
+		}
+	}
 	matches := tokens.FindAllStringSubmatchIndex(line, -1)
 	literal := false
 	for _, m := range matches {
@@ -79,6 +85,7 @@ func (r *renderer) inline(out *lines, line string) {
 			r.issue(false, "解釈できない記法を行ごと文字として残しました")
 			out.both(escape(line))
 			out.plain.WriteString(line)
+			label(line)
 			literal = true
 			break
 		}
@@ -90,6 +97,7 @@ func (r *renderer) inline(out *lines, line string) {
 			before := line[pos:m[0]]
 			out.both(escape(before))
 			out.plain.WriteString(before)
+			label(before)
 			pos = m[1]
 		}
 		if strings.HasPrefix(value, "![") && strings.HasSuffix(value, ")") {
@@ -100,6 +108,7 @@ func (r *renderer) inline(out *lines, line string) {
 			}
 			if a != nil {
 				r.illustration(out, a, escape(alt))
+				label(alt)
 				continue
 			}
 		}
@@ -107,10 +116,12 @@ func (r *renderer) inline(out *lines, line string) {
 			continue
 		}
 		switch {
-		case strings.HasPrefix(value, "｜"):
+		case strings.HasSuffix(value, "》"):
 			base, reading, _ := strings.Cut(strings.TrimSuffix(strings.TrimPrefix(value, "｜"), "》"), "《")
 			out.both(`<ruby>` + escape(base) + `<rt>` + escape(reading) + `</rt></ruby>`)
-			value = base + "（" + reading + "）"
+			label(base)
+			out.plain.WriteString(base + "（" + reading + "）")
+			continue
 		case strings.HasPrefix(value, "［＃傍点］"):
 			value = strings.TrimSuffix(strings.TrimPrefix(value, "［＃傍点］"), "［＃傍点終わり］")
 			out.both(`<span class="dots">` + escape(value) + `</span>`)
@@ -121,10 +132,12 @@ func (r *renderer) inline(out *lines, line string) {
 			out.both(escape(value))
 		}
 		out.plain.WriteString(value)
+		label(value)
 	}
 	if !literal {
 		out.both(escape(line[pos:]))
 		out.plain.WriteString(line[pos:])
+		label(line[pos:])
 	}
 }
 

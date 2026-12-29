@@ -7,6 +7,7 @@ import (
 	"image"
 	_ "image/jpeg"
 	_ "image/png"
+	"strings"
 
 	_ "golang.org/x/image/webp"
 )
@@ -20,7 +21,26 @@ type asset struct {
 // The fallback uses only generated elements and escaped character data. SVG
 // from the work directory is never accepted, even with a raster extension.
 func titleCover(title, author string) Image {
-	return Image{"image/svg+xml", []byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 900"><rect width="600" height="900" fill="#f6f2e7"/><text x="380" y="60" writing-mode="vertical-rl" font-size="42">` + escape(title) + `</text><text x="150" y="430" writing-mode="vertical-rl" font-size="28">` + escape(author) + `</text></svg>`)}
+	var svg strings.Builder
+	svg.WriteString(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 900"><rect width="600" height="900" fill="#f6f2e7"/>`)
+	// Reserve three 17-character columns for the title and one for the author.
+	columns := func(s string, x, y, size, rows, maxCols int) {
+		chars := []rune(s)
+		if len(chars) > rows*maxCols {
+			chars = chars[:rows*maxCols]
+			chars[len(chars)-1] = '…'
+		}
+		for len(chars) > 0 {
+			n := min(len(chars), rows)
+			fmt.Fprintf(&svg, `<text x="%d" y="%d" writing-mode="vertical-rl" font-size="%d">%s</text>`, x, y, size, escape(string(chars[:n])))
+			chars = chars[n:]
+			x -= size * 3 / 2
+		}
+	}
+	columns(title, 415, 60, 42, 17, 3)
+	columns(author, 150, 240, 28, 21, 1)
+	svg.WriteString("</svg>")
+	return Image{"image/svg+xml", []byte(svg.String())}
 }
 
 func (r *renderer) picture(name string) *asset {

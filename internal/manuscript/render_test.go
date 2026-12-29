@@ -48,6 +48,44 @@ func TestUnparsedMarkupIsNotLostAcrossHeadings(t *testing.T) {
 	}
 }
 
+func TestImplicitRubyUsesOnlyThePrecedingKanjiRun(t *testing.T) {
+	r := render(t, draft("あの山々《やまやま》と関ヶ原《せきがはら》、〆日《しめび》。\nかな《よみ》\n"))
+	if r.Text != "あの山々（やまやま）と関ヶ原（せきがはら）、〆日（しめび）。\nかな《よみ》\n" || len(r.Issues) != 1 || r.Issues[0].Line != 5 || !r.Publishable() {
+		t.Fatalf("%q %+v", r.Text, r.Issues)
+	}
+}
+
+func TestNavigationUsesHeadingTextWithoutMarkup(t *testing.T) {
+	r := render(t, draft("# ｜あした《あす》の［＃傍点］朝［＃傍点終わり］ & 空《そら》\n## ［＃縦中横］AB［＃縦中横終わり］"))
+	z, err := zip.NewReader(bytes.NewReader(r.EPUB), int64(len(r.EPUB)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	nav, err := fs.ReadFile(z, "nav.xhtml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(nav), ">あしたの朝 &amp; 空</a>") || !strings.Contains(string(nav), ">AB</a>") {
+		t.Fatal(string(nav))
+	}
+}
+
+func TestLongTitleWrapsWithoutLosingCharacters(t *testing.T) {
+	title := strings.Repeat("海のむこう", 8)
+	f := draft("")
+	f["本文.md"].Data = []byte("---\ntitle: " + title + "\n---\n本文")
+	r := render(t, f)
+	var svg struct {
+		Columns []string `xml:"text"`
+	}
+	if err := xml.Unmarshal(r.Cover.Data, &svg); err != nil {
+		t.Fatal(err)
+	}
+	if len(svg.Columns) < 3 || strings.Join(svg.Columns, "") != title+"例者" {
+		t.Fatal(svg.Columns)
+	}
+}
+
 func TestFieldsAndUnknownFieldLocation(t *testing.T) {
 	f := draft("")
 	f["本文.md"].Data = []byte("---\ntitle: 海\nauthor: 他人\ncover: 絵/a.jpg\ncontest: 夏\ntheme: 白\nseries: 砂\nsynopsis: |\n  遠くへ\n---\n朝")
