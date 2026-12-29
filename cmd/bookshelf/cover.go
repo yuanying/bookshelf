@@ -53,6 +53,7 @@ func (c *coverCache) get(key string, make func() ([]byte, error)) ([]byte, error
 		return nil, err
 	}
 	c.Lock()
+	defer c.Unlock()
 	if c.maxBytes > 0 && cap(data) > c.maxBytes {
 		return data, nil
 	}
@@ -62,7 +63,6 @@ func (c *coverCache) get(key string, make func() ([]byte, error)) ([]byte, error
 	}
 	c.bytes += cap(data) - cap(c.images[key])
 	c.images[key] = data
-	c.Unlock()
 	return data, nil
 }
 
