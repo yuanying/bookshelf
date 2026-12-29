@@ -17,7 +17,7 @@ function artwork(id: string) {
 /** The cover taken from the EPUB, over a drawn one that shows while it loads and when the book has none. */
 export function Cover({ book, width = 320 }: { book: Covered; width?: 160 | 320 | 640 }) {
   const [failed, setFailed] = useState("");
-  const title = plainTitle(book.title);
+  const title = plainTitle(book.title, book.collection);
   const showCover = book.cover && failed !== book.id;
   return (
     <span className="cover" aria-hidden="true">
@@ -58,8 +58,9 @@ export function BookTile({ book, reading, children, search }: { book: Hit; searc
     <a className="tile" href={open(book, search)}>
       <Cover book={book} />
       <span className="tile-text">
-        <strong className="tile-title">{plainTitle(book.title)}</strong>
+        <strong className="tile-title">{plainTitle(book.title, book.collection)}</strong>
         <span className="tile-author">{book.authors?.join("、")}</span>
+        {book.collection === "works" && book.date && <time className="quiet" dateTime={book.date}>{formatDate(book.date)}</time>}
         {children}
         <Rating value={book.rating} />
         <Progress reading={reading} />
@@ -73,8 +74,8 @@ export function BookRow({ book, reading, search }: { book: Hit; reading?: Readin
     <a className={book.collection === "yukkuri" ? "book-row story" : "book-row"} href={open(book, search)}>
       {book.collection !== "yukkuri" && <span className="row-cover"><Cover book={book} width={160} /></span>}
       <span className="row-main">
-        <strong className="tile-title">{plainTitle(book.title)}</strong>
-        <span className="row-tags">{book.tags?.slice(0, 4).map(tag => <span className="tag" key={tag}>{tag}</span>)}</span>
+        <strong className="tile-title">{plainTitle(book.title, book.collection)}</strong>
+        <span className="row-tags">{book.collection !== "works" && book.tags?.slice(0, 4).map(tag => <span className="tag" key={tag}>{tag}</span>)}</span>
       </span>
       <span className="row-author">{book.authors?.join("、") || (book.collection === "yukkuri" ? "匿名" : "")}</span>
       <span className="row-kind">{collectionNames[book.collection]}</span>

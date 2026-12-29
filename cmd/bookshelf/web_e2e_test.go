@@ -58,6 +58,7 @@ func TestWebE2E(t *testing.T) {
 	}
 
 	var shelf *works.Shelf
+	var revision string
 	if synthetic {
 		shelf = works.Open(t.TempDir(), idx, store, audience.Authors{"demo:a": "a", "demo:b": "b"}, map[model.WriterID]string{"a": "筆名甲", "b": "筆名乙"})
 		// Seed through git, not catalog rows, so old editions and contests also work.
@@ -75,6 +76,9 @@ func TestWebE2E(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
+			if author == "b" {
+				revision = pushDraft(t, dir, server.URL+"/git/b", "X-Demo: seed", strings.Replace(drafts[0], "砂に一行", "貝殻に一行", 1))
+			}
 			server.Close()
 		}
 	}
@@ -88,7 +92,15 @@ func TestWebE2E(t *testing.T) {
 		})
 	}
 	addr := cmp.Or(os.Getenv("BOOKSHELF_E2E_LISTEN"), "127.0.0.1:19385")
-	server := &http.Server{Addr: addr, Handler: shelfHandler(idx, store, protection{web: asOwner, files: asOwner}, "", nil, shelf), ReadHeaderTimeout: 5 * time.Second}
+	mux := http.NewServeMux()
+	mux.Handle("/", shelfHandler(idx, store, protection{web: asOwner, files: asOwner}, "", nil, shelf))
+	if synthetic {
+		mux.HandleFunc("POST /demo/publish", func(w http.ResponseWriter, r *http.Request) {
+			version, _, err := shelf.Publish(audience.WithViewer(r.Context(), "b"), testFolder, revision)
+			respond(w, version.Number, err)
+		})
+	}
+	server := &http.Server{Addr: addr, Handler: mux, ReadHeaderTimeout: 5 * time.Second}
 	ctx, stop := signal.NotifyContext(t.Context(), syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
 	go func() {

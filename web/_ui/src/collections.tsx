@@ -19,7 +19,7 @@ function BriefList({ books, library, remove }: { books: Brief[]; library: Librar
         <li key={book.id} className="brief-row">
           <a className="book-row brief" href={href.item(book.id)}>
             <Cover book={book} width={160} />
-            <span className="row-main"><strong className="tile-title">{plainTitle(book.title)}</strong></span>
+            <span className="row-main"><strong className="tile-title">{plainTitle(book.title, book.collection)}</strong></span>
             <span className="row-author">{book.authors.join("、")}</span>
             <span className="row-state"><Progress reading={library.readings[book.id]} /></span>
           </a>

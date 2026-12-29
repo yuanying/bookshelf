@@ -21,7 +21,7 @@ function App() {
   }, [appearance]);
   const ready = librarySync.useReady();
   if (!ready) return <p className="page" role="status">読書記録を読み込んでいます… <button className="button small" onClick={librarySync.retry}>再試行</button></p>;
-  if (route.page === "read") return <Reader id={route.id} at={route.at} />;
+  if (route.page === "read") return <Reader {...route} />;
   const section = route.page === "item" ? "shelf" : route.page;
   return (
     <>

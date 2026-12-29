@@ -4,7 +4,7 @@ import { collections, type Hit } from "./api";
 import { local, localKeys, syncLibrary } from "./library-sync";
 import { rule, type Rule } from "./rules";
 
-const locator = v.object({ cfi: v.string(), fraction: v.number(), label: v.string() });
+const locator = v.object({ version: v.optional(v.number()), cfi: v.string(), fraction: v.number(), label: v.string() });
 export type Locator = v.InferOutput<typeof locator>;
 const bookmark = v.object({
   ...locator.entries, id: v.string(), name: v.string(), note: v.string(), excerpt: v.string(), created: v.string(),

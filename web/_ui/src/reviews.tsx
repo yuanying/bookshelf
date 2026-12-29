@@ -143,10 +143,11 @@ function Feed({ url, empty, missing = false }: { url: string; empty: string; mis
       {error && <p role="alert">{error}</p>}
       {entries.length === 0 && <p className="quiet">{empty}</p>}
       {entries.map(entry => (
-        <article key={entry.item_id + "\n" + entry.writer_id} className={entry.writer_id === writer ? "review mine" : "review"}>
+        <article key={entry.review_id ?? entry.item_id + "\n" + entry.writer_id} className={entry.writer_id === writer ? "review mine" : "review"}>
           <header className="row">
             {entry.item_missing ? <span className="review-book gone">{entry.item_id}</span> : <BookTitle id={entry.item_id} />}
             <strong className="writer">{entry.writer_id}</strong>
+            {entry.version && <span>第{entry.version}版</span>}
             <time className="quiet" dateTime={entry.updated_at}>{when(entry.updated_at)}</time>
             {missing && entry.writer_id === writer && <span className="row end">
               <button className="button small" onClick={() => remove(entry.item_id)}>削除</button>

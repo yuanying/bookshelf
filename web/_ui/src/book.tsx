@@ -5,6 +5,7 @@ import {
   createShelf, removeBookmark, setStatus, statuses, statusNames, toBrief, toggleShelfBook, useLibrary, type Library,
 } from "./library";
 import { Cover, Rating } from "./parts";
+import { Contest, WorkReviews } from "./works";
 import { Reviews } from "./reviews";
 import { href } from "./router";
 import { plainTitle, volumeLabel } from "./series";
@@ -55,10 +56,10 @@ export function Book({ id }: { id: string }) {
         <Cover book={book} width={640} />
         <div className="detail-main">
           <p className="eyebrow">
-            <a href={href.shelf({ collection: book.collection })}>{collectionNames[book.collection]}</a>
+            <a href={href.shelf(book.version ? { collection: "works", sort: "date" } : { collection: book.collection })}>{collectionNames[book.collection]}</a>
             {series && <> · <a href={href.collections({ series: series.key })}>{series.name}</a></>}
           </p>
-          <h1>{plainTitle(book.title)}</h1>
+          <h1>{plainTitle(book.title, book.collection)}</h1>
           {book.sub && <p className="quiet">{book.sub}</p>}
           <p className="row byline">
             {book.authors?.map(author => <a key={author} href={authorSearch(author)}>{author}</a>)}
@@ -68,11 +69,15 @@ export function Book({ id }: { id: string }) {
             <Rating value={book.rating} />
             {book.size && <span className="quiet">{book.size}</span>}
           </p>
-          {book.tags && book.tags.length > 0 && <p className="row">
+          {book.version ? <p className="row">
+            {book.theme && <span>お題：{book.theme}</span>}
+            {book.contest && <span>競作：{book.contest}</span>}
+            {book.series && <span>連作：{book.series}</span>}
+          </p> : book.tags && book.tags.length > 0 && <p className="row">
             {book.tags.map(tag => <a className="tag" key={tag} href={href.shelf({ collection: book.collection, query: tag })}>{tag}</a>)}
           </p>}
           <div className="row actions">
-            {readable && <a className="button primary large" href={href.read(id)}>
+            {readable && <a className="button primary large" href={book.version ? href.edition(id, book.version) : href.read(id)}>
               {reading?.last && reading.status !== "finished" ? `続きから読む（${percent}%）` : reading?.status === "finished" ? "もう一度読む" : "読む"}
             </a>}
             <span className="segmented" role="group" aria-label="読書の状態">
@@ -89,9 +94,9 @@ export function Book({ id }: { id: string }) {
             <p className="quiet">EPUB が本棚にないため、ここでは読めません。</p>}
           {book.files?.length ? (
             <p className="row downloads">
-              <span className="quiet">{book.collection === "yukkuri" ? "この話を持ち出す" : "原本をダウンロード"}</span>
+              <span className="quiet">{book.version ? `第${book.version}版をダウンロード` : book.collection === "yukkuri" ? "この話を持ち出す" : "原本をダウンロード"}</span>
               {book.files.map(file => (
-                <a className="button small" key={file.format} href={file.url}>
+                <a className="button small" key={file.format} href={book.version ? file.url + "?version=" + book.version : file.url}>
                   {file.format.toUpperCase()}
                 </a>
               ))}
@@ -99,10 +104,14 @@ export function Book({ id }: { id: string }) {
           ) : <p className="quiet">ダウンロードできる原本はありません。</p>}
         </div>
       </div>
-      {book.synopsis && <section>
+      {book.version && reading?.last?.version && reading.last.version < book.version &&
+        <p role="status">新しい版が届きました（第{book.version}版）。前回は第{reading.last.version}版を読みました。</p>}
+      {book.synopsis && (book.version ? <details className="contents">
+        <summary>あらすじ</summary><p className="prose">{book.synopsis}</p>
+      </details> : <section>
         <h2 className="section-title">あらすじ</h2>
         <p className="prose">{book.synopsis}</p>
-      </section>}
+      </section>)}
       {reading && reading.bookmarks.length > 0 && <section>
         <h2 className="section-title">しおり <span className="count">{reading.bookmarks.length}</span></h2>
         <ul className="marks" role="list">
@@ -145,7 +154,10 @@ export function Book({ id }: { id: string }) {
           })}</ol>
         </details>
       )}
-      <Reviews id={id} />
+      {book.version ? <>
+        {book.contest && <Contest id={id} />}
+        <WorkReviews id={id} version={book.version} />
+      </> : <Reviews id={id} />}
     </div>
   );
 }

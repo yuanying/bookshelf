@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useState } from "preact/hooks";
-import { collections, loadAll, message, type Hit } from "./api";
+import { loadAll, message, type Hit } from "./api";
 import { useRules } from "./library";
 import { groupBooks } from "./rules";
 
 let pending: Promise<Hit[]> | null = null;
 
 function fetchBooks() {
-  return pending ??= Promise.all(collections.filter(name => name !== "yukkuri").map(name => loadAll(name)))
+  return pending ??= Promise.all([loadAll("kindle"), loadAll("narou")])
     .then(lists => lists.flat())
     .catch(error => {
       pending = null;
