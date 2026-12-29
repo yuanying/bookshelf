@@ -23,7 +23,8 @@ type Info struct {
 	Author    string
 	Published time.Time
 	// Optional URL up to and including /images, without a trailing slash.
-	ImageURL string
+	ImageURL     string
+	ImageVersion int // When nonzero, pin illustration links to this handoff.
 }
 
 type Fields struct{ Title, CoverPath, Theme, Contest, Series, Synopsis string }
@@ -39,11 +40,13 @@ type Image struct {
 }
 type Result struct {
 	Fields
-	Issues     []Issue
-	EPUB, HTML []byte
-	Text       string
-	Cover      Image
-	Images     []Image // Body occurrences in reading order, starting with illustration 1.
+	Issues                            []Issue
+	EPUB, HTML                        []byte
+	Text                              string
+	CoverName                         string
+	body, withReadings, plainReadings string
+	Cover                             Image
+	Images                            []Image // Body occurrences in reading order, starting with illustration 1.
 }
 
 func (r Result) Publishable() bool {

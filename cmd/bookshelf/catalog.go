@@ -15,9 +15,10 @@ import (
 	"github.com/yuanying/bookshelf/internal/model"
 	"github.com/yuanying/bookshelf/internal/reviews"
 	"github.com/yuanying/bookshelf/internal/text"
+	"github.com/yuanying/bookshelf/internal/works"
 )
 
-func registerCatalog(mux *http.ServeMux, idx *catalog.Index, daily *backup.Daily) {
+func registerCatalog(mux *http.ServeMux, idx *catalog.Index, daily *backup.Daily, shelf *works.Shelf) {
 	books := download.Catalog{Index: idx, Prefix: "/files"}
 	mux.HandleFunc("GET /api/search", func(w http.ResponseWriter, r *http.Request) {
 		p, err := searchParams(r.URL.RawQuery)
@@ -33,14 +34,16 @@ func registerCatalog(mux *http.ServeMux, idx *catalog.Index, daily *backup.Daily
 		respond(w, struct {
 			download.Page
 			YukkuriError string `json:"yukkuri_error,omitempty"`
+			WorksError   string `json:"works_error,omitempty"`
 			BackupError  string `json:"backup_error,omitempty"`
-		}{page, warning, daily.Warning()}, err)
+		}{page, warning, shelf.Warning(r.Context()), daily.Warning()}, err)
 	})
 	mux.HandleFunc("GET /api/items/{id}", func(w http.ResponseWriter, r *http.Request) {
 		item, err := books.GetItem(r.Context(), model.ItemID(r.PathValue("id")))
 		respond(w, item, err)
 	})
 	mux.HandleFunc("POST /api/scan", func(w http.ResponseWriter, r *http.Request) {
+		shelf.Scan()
 		stats, err := idx.Scan(r.Context())
 		respond(w, stats, err)
 	})

@@ -14,10 +14,12 @@ import (
 	"strings"
 	"time"
 
+	"github.com/yuanying/bookshelf/internal/audience"
 	"github.com/yuanying/bookshelf/internal/backup"
 	"github.com/yuanying/bookshelf/internal/catalog"
 	"github.com/yuanying/bookshelf/internal/reviews"
 	"github.com/yuanying/bookshelf/internal/study"
+	"github.com/yuanying/bookshelf/internal/works"
 	"github.com/yuanying/bookshelf/web"
 )
 
@@ -29,6 +31,7 @@ func main() {
 	index := flag.String("index", cmp.Or(os.Getenv("BOOKSHELF_INDEX"), "bookshelf-index.db"), "SQLite index file outside the books root")
 	reviewFile := flag.String("reviews", cmp.Or(os.Getenv("BOOKSHELF_REVIEWS"), "bookshelf-reviews.db"), "persistent SQLite reviews file outside the books root")
 	backupDir := flag.String("backup", os.Getenv("BOOKSHELF_BACKUP"), "daily backup directory outside the books root (disabled if empty)")
+	workDir := flag.String("works", os.Getenv("BOOKSHELF_WORKS"), "existing writable repository directory outside the books root (disabled if empty)")
 	authors := flag.String("work-authors", os.Getenv("BOOKSHELF_WORK_AUTHORS"), "comma-separated gated ServiceAccount=work author mappings")
 	writers := flag.String("gated-writers", os.Getenv("BOOKSHELF_GATED_WRITERS"), "comma-separated gated subject=writer mappings")
 	mcpSubject := flag.String("mcp-subject", os.Getenv("BOOKSHELF_MCP_SUBJECT"), "allowed relay ServiceAccount username (MCP disabled if empty)")
@@ -56,13 +59,16 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	idx.Works.Authors = protect.authors
-	idx.Works.Shared = store.Shared
+	shelf, err := openWorks(*books, *workDir, idx, store, protect.authors)
+	if err != nil {
+		log.Fatal(err)
+	}
 	if err := scanBooks(idx); err != nil {
 		log.Fatal(err)
 	}
 	go func() {
 		for range time.Tick(time.Hour) {
+			shelf.Scan()
 			if err := scanBooks(idx); err != nil {
 				log.Printf("scan: %v", err)
 			}
@@ -74,7 +80,7 @@ func main() {
 
 	server := &http.Server{
 		Addr:              *listen,
-		Handler:           newHandlerWithBackup(idx, store, protect, prefix, daily),
+		Handler:           shelfHandler(idx, store, protect, prefix, daily, shelf),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 	log.Printf("bookshelf %s listening on %s", version, *listen)
@@ -134,14 +140,30 @@ func newHandler(idx *catalog.Index, store *reviews.Store, protect protection, pr
 }
 
 func newHandlerWithBackup(idx *catalog.Index, store *reviews.Store, protect protection, prefix string, daily *backup.Daily) http.Handler {
+	return shelfHandler(idx, store, protect, prefix, daily, nil)
+}
+
+func shelfHandler(idx *catalog.Index, store *reviews.Store, protect protection, prefix string, daily *backup.Daily, shelf *works.Shelf) http.Handler {
 	mux := http.NewServeMux()
+	if shelf != nil && protect.files != nil {
+		mux.Handle("/git/", protect.files(shelf.Git.Handler(func(r *http.Request) string {
+			viewer := audience.Viewer(r.Context())
+			if !idx.Works.CanPreview(r.Context(), viewer) {
+				return ""
+			}
+			return string(viewer)
+		})))
+	}
 	if protect.web == nil {
 		mux.HandleFunc("/api/", unauthorized)
 	} else {
 		api := http.NewServeMux()
-		registerCatalog(api, idx, daily)
-		registerText(api, idx)
-		registerReading(api, idx)
+		registerCatalog(api, idx, daily, shelf)
+		if shelf != nil {
+			registerContests(api, shelf)
+		}
+		registerText(api, idx, shelf)
+		registerReading(api, idx, shelf)
 		registerReviews(api, store)
 		registerWorkReviews(api, store)
 		registerLibrary(api, store)
@@ -151,11 +173,11 @@ func newHandlerWithBackup(idx *catalog.Index, store *reviews.Store, protect prot
 		mux.HandleFunc("/files/", unauthorized)
 	} else {
 		files := http.NewServeMux()
-		registerDownloads(files, idx, prefix)
+		registerDownloads(files, idx, prefix, shelf)
 		mux.Handle("/files/", protect.files(files))
 	}
 	if protect.mcp != nil {
-		mux.Handle("/mcp", protect.mcp(study.NewHandler(idx, store, prefix)))
+		mux.Handle("/mcp", protect.mcp(study.NewHandler(idx, store, prefix, shelf)))
 	}
 	public := http.NewServeMux()
 	public.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -13,8 +14,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/yuanying/bookshelf/internal/audience"
 	"github.com/yuanying/bookshelf/internal/model"
 	"github.com/yuanying/bookshelf/internal/reviews"
+	"github.com/yuanying/bookshelf/internal/works"
 )
 
 // TestWebE2E serves the synthetic shelf to Playwright and to `make demo`.
@@ -54,17 +57,38 @@ func TestWebE2E(t *testing.T) {
 		}
 	}
 
+	var shelf *works.Shelf
+	if synthetic {
+		shelf = works.Open(t.TempDir(), idx, store, audience.Authors{"demo:a": "a", "demo:b": "b"})
+		// Seed through git, not catalog rows, so old editions and contests also work.
+		for _, author := range []string{"a", "b"} {
+			server := httptest.NewServer(shelf.Git.Handler(func(*http.Request) string { return author }))
+			t.Cleanup(server.Close)
+			dir := t.TempDir()
+			drafts := []string{firstDraft, firstDraft + "\n\n# 帰路\n　手紙を瓶に戻した。"}
+			if author == "b" {
+				drafts = []string{strings.Replace(firstDraft, "空の瓶", "波打ち際", 1) + "\n　砂に一行、返事を書いた。"}
+			}
+			for _, source := range drafts {
+				commit := pushDraft(t, dir, server.URL+"/git/"+author, "X-Demo: seed", source)
+				if _, _, err := shelf.Publish(audience.WithViewer(t.Context(), model.WriterID(author)), testFolder, commit); err != nil {
+					t.Fatal(err)
+				}
+			}
+			server.Close()
+		}
+	}
 	asOwner := func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			writer := "yuanying"
 			if synthetic && strings.HasPrefix(r.URL.Path, "/api/library") {
 				writer = cmp.Or(r.Header.Get("X-Test-Writer"), writer)
 			}
-			next.ServeHTTP(w, r.WithContext(reviews.WithWriter(r.Context(), model.WriterID(writer))))
+			next.ServeHTTP(w, r.WithContext(reviews.WithWriter(audience.WithViewer(r.Context(), model.WriterID(writer)), model.WriterID(writer))))
 		})
 	}
 	addr := cmp.Or(os.Getenv("BOOKSHELF_E2E_LISTEN"), "127.0.0.1:19385")
-	server := &http.Server{Addr: addr, Handler: newHandler(idx, store, protection{web: asOwner, files: asOwner}, ""), ReadHeaderTimeout: 5 * time.Second}
+	server := &http.Server{Addr: addr, Handler: shelfHandler(idx, store, protection{web: asOwner, files: asOwner}, "", nil, shelf), ReadHeaderTimeout: 5 * time.Second}
 	ctx, stop := signal.NotifyContext(t.Context(), syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
 	go func() {

@@ -33,6 +33,7 @@ type Page struct {
 }
 
 type Hit struct {
+	model.WorkInfo
 	ID         model.ItemID     `json:"id"`
 	Title      string           `json:"title"`
 	Authors    []string         `json:"authors"`

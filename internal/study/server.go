@@ -13,12 +13,16 @@ import (
 	"github.com/yuanying/bookshelf/internal/model"
 	"github.com/yuanying/bookshelf/internal/reviews"
 	"github.com/yuanying/bookshelf/internal/text"
+	"github.com/yuanying/bookshelf/internal/works"
 )
 
-func NewHandler(idx *catalog.Index, store *reviews.Store, prefix string) http.Handler {
+func NewHandler(idx *catalog.Index, store *reviews.Store, prefix string, shelf *works.Shelf) http.Handler {
 	s := mcp.NewServer(&mcp.Implementation{Name: "bookshelf", Version: "1"}, nil)
 	books := download.Catalog{Index: idx, Prefix: prefix, IncludeText: true}
-	reader := text.Reader{Index: idx, Prefix: prefix}
+	reader := text.Reader{Index: idx, Prefix: prefix, Works: shelf}
+	if shelf != nil {
+		addWorkTools(s, shelf, prefix)
+	}
 	const curl = ` URL は引用符で囲み、curl -fsS -H "Authorization: Bearer $BOOKSHELF_TOKEN" -o <保存先> <url> で取得する。`
 	const reading = "少しずつ読むなら files の txt の url から一冊をホームに保存し、行で区切って読む。平文を直接読むには get_text を使う。"
 	addTool(s, "search", "題・著者・あらすじ・タグを query で検索する。collection は kindle、narou、yukkuri、works。author は完全一致、date_from と date_to は日本時間の YYYY-MM-DD、min_rating は good 数の下限。sort は relevance、date、rating。limit は既定 20 件、最大 100 件。続きは同じ条件の cursor に next_cursor を渡す。files は原本または yukkuri 一話の EPUB と平文。"+reading+curl, books.Search)
@@ -45,7 +49,7 @@ func NewHandler(idx *catalog.Index, store *reviews.Store, prefix string) http.Ha
 	if prefix != "" {
 		illustrations = "［挿絵 N: URL］は本ごとの通し番号と画像の取得先。トークンは " + prefix + "/items/ で始まる挿絵 URL にだけ送る。" + curl
 	}
-	addTool(s, "get_text", "本の id を指定して EPUB・narou・yukkuri の本文を平文で読む。複数の yukkuri SS をまとめるときだけ id の代わりに search と同じ検索条件を指定する（最大 500 件）。同じ条件の cursor に next_cursor を渡し、next_cursor が無くなるまで呼ぶ。各ページの text を順につなぎ、UTF-8 ファイルに保存して grep する。"+illustrations, func(ctx context.Context, in textInput) (text.Page, error) {
+	addTool(s, "get_text", "本の id を指定して EPUB・narou・yukkuri・works の本文を平文で読む。複数の yukkuri SS をまとめるときだけ id の代わりに search と同じ検索条件を指定する（最大 500 件）。同じ条件の cursor に next_cursor を渡し、next_cursor が無くなるまで呼ぶ。各ページの text を順につなぎ、UTF-8 ファイルに保存して grep する。"+illustrations, func(ctx context.Context, in textInput) (text.Page, error) {
 		hasFilters := in.SearchParams != (catalog.SearchParams{Cursor: in.Cursor})
 		switch {
 		case in.ID != "" && !hasFilters:
@@ -145,7 +149,7 @@ func addTool[In, Out any](s *mcp.Server, name, description string, run func(cont
 
 func toolError(err error) error {
 	switch err {
-	case nil, catalog.ErrInvalidSearch, catalog.ErrTooManyStories, text.ErrInvalidCursor, text.ErrUnsupported, reviews.ErrInvalidBody, errReviewFilter, errTextSelector, errPublicURL:
+	case nil, works.ErrRefresh, works.ErrSource, catalog.ErrInvalidSearch, catalog.ErrTooManyStories, text.ErrInvalidCursor, text.ErrUnsupported, reviews.ErrInvalidBody, errReviewFilter, errTextSelector, errPublicURL:
 		return err
 	}
 	if errors.Is(err, fs.ErrNotExist) {

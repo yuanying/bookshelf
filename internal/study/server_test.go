@@ -61,7 +61,7 @@ func TestStudyTools(t *testing.T) {
 	}
 	defer func() { _ = store.Close() }()
 
-	srv := httptest.NewServer(NewHandler(idx, store, "https://books.example/files"))
+	srv := httptest.NewServer(NewHandler(idx, store, "https://books.example/files", nil))
 	defer srv.Close()
 	connect := func(headers relayHeaders) *mcp.ClientSession {
 		t.Helper()

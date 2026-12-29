@@ -7,10 +7,11 @@ import (
 	"github.com/yuanying/bookshelf/internal/catalog"
 	"github.com/yuanying/bookshelf/internal/model"
 	"github.com/yuanying/bookshelf/internal/text"
+	"github.com/yuanying/bookshelf/internal/works"
 )
 
-func registerText(mux *http.ServeMux, idx *catalog.Index) {
-	reader := text.Reader{Index: idx}
+func registerText(mux *http.ServeMux, idx *catalog.Index, shelf *works.Shelf) {
+	reader := text.Reader{Index: idx, Works: shelf}
 	mux.HandleFunc("GET /api/items/{id}/text", func(w http.ResponseWriter, r *http.Request) {
 		q, err := url.ParseQuery(r.URL.RawQuery)
 		if err != nil {
