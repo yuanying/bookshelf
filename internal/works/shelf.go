@@ -29,13 +29,10 @@ type Shelf struct {
 	Git        *workgit.Store
 	root       string
 	index      *catalog.Index
-	reviews    *reviews.Store
 	authors    map[model.WriterID]*repository
 	names      map[model.WriterID]string
 	cache      editions
 	converting chan struct{}
-	// Confirmation must exclude all changes to the set of candidates.
-	contests sync.RWMutex
 }
 
 type repository struct {
@@ -69,12 +66,12 @@ func (s *Shelf) name(id model.WriterID) string {
 }
 
 func Open(root string, idx *catalog.Index, store *reviews.Store, authors audience.Authors, names map[model.WriterID]string) *Shelf {
-	s := &Shelf{Git: workgit.New(root, workgit.Limits{}), root: root, index: idx, reviews: store,
+	s := &Shelf{Git: workgit.New(root, workgit.Limits{}), root: root, index: idx,
 		authors: make(map[model.WriterID]*repository), names: maps.Clone(names), converting: make(chan struct{}, 1)}
 	for _, id := range authors {
 		s.authors[id] = new(repository)
 	}
-	idx.Works = audience.Policy{Authors: authors, Lookup: s.lookup, Shared: store.Shared}
+	idx.Works = audience.Policy{Authors: authors, Lookup: s.lookup}
 	store.CheckVersion = s.checkVersion
 	s.Scan()
 	return s
@@ -132,8 +129,6 @@ func (s *Shelf) rescan(author model.WriterID) {
 	repo := s.authors[author]
 	repo.update.Lock()
 	defer repo.update.Unlock()
-	s.contests.RLock()
-	defer s.contests.RUnlock()
 	_ = s.refresh(author, repo) // logs and records each failure independently
 }
 
@@ -357,8 +352,6 @@ func (s *Shelf) change(ctx context.Context, update func(string) error) error {
 	}
 	repo.update.Lock()
 	defer repo.update.Unlock()
-	s.contests.RLock()
-	defer s.contests.RUnlock()
 	err := update(string(author))
 	// A request cancellation after the git write must not leave the old view.
 	if s.refresh(author, repo) != nil {

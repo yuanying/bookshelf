@@ -131,7 +131,8 @@ func TestGatedWorkReaders(t *testing.T) {
 		{"github:yuanying", "/files/items/works:a.txt", 404},
 		{sa + "a", "/files/items/works:a.txt", 200},
 		{sa + "b", "/files/items/works:a.txt", 404},
-		{sa + "other", "/files/items/works:b.txt", 404},
+		{sa + "other", "/files/items/works:b.txt", 200},
+		{"github:other", "/files/items/works:b.txt", 404},
 		{sa + "a", "/api/items/works:a", 401},
 	} {
 		now := time.Now().Unix()

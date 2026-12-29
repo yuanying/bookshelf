@@ -5,7 +5,7 @@ import {
   createShelf, removeBookmark, setStatus, statuses, statusNames, toBrief, toggleShelfBook, useLibrary, type Library,
 } from "./library";
 import { Cover, Rating } from "./parts";
-import { Contest, WorkReviews } from "./works";
+import { WorkReviews } from "./works";
 import { Reviews } from "./reviews";
 import { href } from "./router";
 import { plainTitle, volumeLabel } from "./series";
@@ -154,10 +154,7 @@ export function Book({ id }: { id: string }) {
           })}</ol>
         </details>
       )}
-      {book.version ? <>
-        {book.contest && <Contest id={id} />}
-        <WorkReviews id={id} version={book.version} />
-      </> : <Reviews id={id} />}
+      {book.version ? <WorkReviews id={id} version={book.version} /> : <Reviews id={id} />}
     </div>
   );
 }

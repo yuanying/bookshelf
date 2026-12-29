@@ -33,12 +33,6 @@ CREATE TABLE IF NOT EXISTS work_scores (
  score INTEGER NOT NULL CHECK(score BETWEEN 0 AND 100),
  PRIMARY KEY(item_id, version)
 );
-CREATE TABLE IF NOT EXISTS shared_works (
- item_id TEXT NOT NULL,
- peer_author TEXT NOT NULL,
- peer_item TEXT NOT NULL,
- PRIMARY KEY(item_id, peer_author, peer_item)
-);
 `
 
 const MaxReplyBytes = 4096

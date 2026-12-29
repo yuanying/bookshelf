@@ -1,15 +1,10 @@
 import { useLayoutEffect, useState } from "preact/hooks";
 import * as v from "valibot";
-import { ApiError, formatDate, message, request, useRequest } from "./api";
+import { formatDate, message, request, useRequest } from "./api";
 import { drafts } from "./library";
 import { href } from "./router";
 
 const editions = v.array(v.object({ version: v.number(), published_at: v.string() }));
-const contests = v.object({ contests: v.array(v.object({
-  contest: v.string(), shared: v.boolean(), works: v.array(v.object({
-    id: v.string(), title: v.string(), author: v.string(), author_id: v.string(),
-  })),
-})) });
 export const feedback = v.object({
   reviews: v.array(v.object({
     id: v.string(), version: v.number(), body: v.string(), updated_at: v.string(),
@@ -25,45 +20,6 @@ export const workURL = (id: string) => "/api/works/" + encodeURIComponent(id);
 
 function send(url: string, method: string, data?: unknown) {
   return request(url, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(data) });
-}
-
-export function Contest({ id }: { id: string }) {
-  const [revision, refresh] = useState(0);
-  const [confirming, confirm] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const result = useRequest("/api/contests", contests, revision);
-  if (result.kind === "error") return <p role="alert">{result.message}</p>;
-  const group = result.kind === "ready" && result.data.contests.find(c => c.works.some(w => w.id === id));
-  if (!group) return error ? <p role="alert">{error}</p> : null;
-  const { contest, shared, works } = group;
-  async function share() {
-    setBusy(true);
-    setError("");
-    try {
-      await send("/api/contests", "POST", { contest, ids: works.map(w => w.id) });
-      confirm(false);
-      refresh(n => n + 1);
-    } catch (e) {
-      setError(message(e));
-      if (e instanceof ApiError && e.status === 409) {
-        confirm(false);
-        refresh(n => n + 1);
-      }
-    } finally { setBusy(false); }
-  }
-  return <section className="reviews">
-    <h2 className="section-title">競作「{contest}」</h2>
-    {error && <p role="alert">{error}</p>}
-    {shared ? <p role="status">互いに公開済み</p> : confirming ? <>
-      <ul>{works.map(w => <li key={w.id}>{w.title} · {w.author}（{w.author_id}）</li>)}</ul>
-      <p>この作者どうしに、上の作品の全版（今後の版を含む）と感想・返事を公開します。点数は公開しません。<strong>取り消せません。</strong></p>
-      <div className="row">
-        <button className="button" disabled={busy} onClick={() => confirm(false)}>やめる</button>
-        <button className="button primary" disabled={busy} onClick={share}>確認して開く</button>
-      </div>
-    </> : <div><button className="button" onClick={() => confirm(true)}>互いに見せる</button></div>}
-  </section>;
 }
 
 function Score({ id, version, initial }: { id: string; version: number; initial?: number }) {

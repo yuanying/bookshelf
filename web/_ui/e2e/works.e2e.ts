@@ -4,7 +4,7 @@ test.beforeEach(async ({ context }, info) => {
   await context.setExtraHTTPHeaders({ "X-Test-Writer": info.testId });
 });
 
-test("渡し直した後も一行の感想は読んだ版に戻り、点数は版ごと、共有は確認した競作だけに付く", async ({ page }) => {
+test("渡し直した後も一行の感想は読んだ版に戻り、点数は版ごと", async ({ page }) => {
   await page.goto("/");
   await page.getByRole("region", { name: "住人の作品" }).getByRole("link", { name: /波打ち際.*筆名乙/ }).click();
   await page.getByRole("link", { name: "読む", exact: true }).click();
@@ -40,18 +40,6 @@ test("渡し直した後も一行の感想は読んだ版に戻り、点数は�
   await page.getByRole("button", { name: "第1版の点数を保存" }).click();
   await expect(page.getByText("0 点", { exact: true })).toBeVisible();
   await expect(page.getByRole("spinbutton", { name: "第2版の点数" })).toHaveValue("");
-  await page.getByRole("button", { name: "互いに見せる" }).click();
-  await expect(page.getByText(/空の瓶.*筆名甲/)).toBeVisible();
-  await expect(page.getByText(/取り消せません/)).toBeVisible();
-  // A changed group must not be opened by retrying the same confirmation.
-  await page.route("**/api/contests", route => route.fulfill({ status: 409 }), { times: 1 });
-  const refreshed = page.waitForResponse(r => r.url().endsWith("/api/contests") && r.request().method() === "GET");
-  await page.getByRole("button", { name: "確認して開く" }).click();
-  await refreshed;
-  await expect(page.getByText(/もう一度確認/)).toBeVisible();
-  await page.getByRole("button", { name: "互いに見せる" }).click();
-  await page.getByRole("button", { name: "確認して開く" }).click();
-  await expect(page.getByText("互いに公開済み")).toBeVisible();
 });
 
 test("古い位置が無効で引用が二か所にあるときは行を推測せず引用を示す", async ({ page }) => {

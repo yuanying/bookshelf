@@ -68,9 +68,7 @@ export function readableURL(book: Hit) {
   return book.files?.find(file => file.format === "epub")?.url ?? null;
 }
 
-export class ApiError extends Error {
-  constructor(message: string, readonly status?: number) { super(message); }
-}
+class ApiError extends Error {}
 
 export async function request(url: string, options?: RequestInit) {
   const response = await fetch(url, options);
@@ -83,9 +81,7 @@ export async function request(url: string, options?: RequestInit) {
         : "検索条件を確認してください。");
     case 401: throw new ApiError("認証が必要です。ログインしてから開き直してください。");
     case 404: throw new ApiError("本が見つかりません。");
-    case 409:
-      if (url === "/api/contests") throw new ApiError("候補が変わりました。もう一度確認してください。", 409);
-      throw new ApiError("すでに索引を読み直しています。");
+    case 409: throw new ApiError("すでに索引を読み直しています。");
     default: throw new ApiError("本棚に接続できません。時間をおいてもう一度お試しください。");
   }
 }

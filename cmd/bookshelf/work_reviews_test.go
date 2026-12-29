@@ -175,17 +175,14 @@ func TestAuthorCannotChangeOwnersFeedback(t *testing.T) {
 	}
 }
 
-func TestSharedWorkToolsSeparateRepliesAndScores(t *testing.T) {
+func TestPublishedWorkToolsSeparateRepliesAndScores(t *testing.T) {
 	idx, s := workStores(t)
 	visibleWorks(idx)
-	idx.Works.Shared = s.Shared
 	state := audience.Published
 	idx.Works.Lookup = func(_ context.Context, id model.ItemID) (audience.Work, error) {
 		switch id {
-		case "works:a", "works:later":
+		case "works:a":
 			return audience.Work{Author: "a", State: state}, nil
-		case "works:b":
-			return audience.Work{Author: "b", State: audience.Published}, nil
 		}
 		return audience.Work{}, fs.ErrNotExist
 	}
@@ -216,17 +213,6 @@ func TestSharedWorkToolsSeparateRepliesAndScores(t *testing.T) {
 	}
 	list := func(resident string) string { return call(resident, "list_work_reviews", `{"item_id":"works:a"}`) }
 	absent := call("b", "list_work_reviews", `{"item_id":"works:absent"}`)
-	if got := list("b"); got != absent {
-		t.Fatal(got)
-	}
-	if err := s.ShareWorks(owner, []model.ItemID{"works:a", "works:b"}); err != nil {
-		t.Fatal(err)
-	}
-	t.Run("sharing is reciprocal and does not expand to later works", func(t *testing.T) {
-		if !idx.Works.CanSee(workReader(t, "a"), "works:b", audience.Content) || idx.Works.CanSee(workReader(t, "b"), "works:later", audience.Content) {
-			t.Fatal("wrong sharing scope")
-		}
-	})
 	reply := func(resident, body string) string {
 		return call(resident, "reply_review", fmt.Sprintf(`{"item_id":"works:a","review_id":%q,"body":%q}`, r.ID, body))
 	}

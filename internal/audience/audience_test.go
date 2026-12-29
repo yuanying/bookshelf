@@ -12,16 +12,14 @@ import (
 
 func TestWorkAudience(t *testing.T) {
 	const id = "works:example"
-	p := audience.Policy{Authors: audience.Authors{"sa-a": "a", "sa-b": "b", "sa-c": "c"}, Shared: func(_ context.Context, item model.ItemID, viewer model.WriterID) (bool, error) {
-		return item == id && viewer == "b", nil
-	}}
+	p := audience.Policy{Authors: audience.Authors{"sa-a": "a", "sa-b": "b"}}
 	for _, tc := range []struct {
 		state   audience.State
 		target  audience.Target
 		allowed string
 	}{
 		{audience.Draft, audience.Content, "a"},
-		{audience.Published, audience.Content, "a b yuanying"},
+		{audience.Published, audience.Content, "a b c yuanying"},
 		{audience.Published, audience.Score, "a yuanying"},
 		{audience.Published, audience.Preview, "a"},
 		{audience.Published, audience.Notice, "a"},
@@ -47,18 +45,12 @@ func TestWorkAudience(t *testing.T) {
 }
 
 func TestUnreadableRecordsDoNotGrantAccess(t *testing.T) {
-	ctx := audience.WithViewer(t.Context(), "b")
 	failure := errors.New("unavailable")
-	p := audience.Policy{Authors: audience.Authors{"sa-a": "a", "sa-b": "b"}, Lookup: func(context.Context, model.ItemID) (audience.Work, error) {
-		return audience.Work{Author: "a", State: audience.Published}, nil
-	}, Shared: func(context.Context, model.ItemID, model.WriterID) (bool, error) { return true, failure }}
-	if p.CanSee(ctx, "works:a", audience.Content) || !p.CanSee(audience.WithViewer(ctx, "a"), "works:a", audience.Content) {
-		t.Error("sharing failure should affect only peers")
-	}
+	p := audience.Policy{Authors: audience.Authors{"sa-a": "a"}}
 	p.Lookup = func(context.Context, model.ItemID) (audience.Work, error) {
 		return audience.Work{Author: "a", State: audience.Published}, failure
 	}
-	if p.CanSee(audience.WithViewer(ctx, "a"), "works:a", audience.Content) {
+	if p.CanSee(audience.WithViewer(t.Context(), "a"), "works:a", audience.Content) {
 		t.Error("unreadable publication exposed to author")
 	}
 }

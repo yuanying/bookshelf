@@ -35,6 +35,18 @@ func ParseAuthors(mapping, relay string) (Authors, error) {
 	return authors, nil
 }
 
+// FileViewer identifies a resident admitted to /files/ by gated. An unmapped
+// ServiceAccount stays in its own namespace, never an author ID.
+func (a Authors) FileViewer(subject, relay string) model.WriterID {
+	if subject == relay || !serviceAccount.MatchString(subject) {
+		return ""
+	}
+	if author := a[subject]; author != "" {
+		return author
+	}
+	return model.WriterID(subject)
+}
+
 func (a Authors) includes(id model.WriterID) bool {
 	for _, author := range a {
 		if author == id {
@@ -82,13 +94,12 @@ type Work struct {
 type Policy struct {
 	Authors Authors
 	Lookup  func(context.Context, model.ItemID) (Work, error)
-	Shared  func(context.Context, model.ItemID, model.WriterID) (bool, error)
 }
 
 // CanPreview checks an author's private namespace before opening a commit.
 // Drafts have no handoff and thus no entry in Lookup.
 func (p Policy) CanPreview(ctx context.Context, author model.WriterID) bool {
-	return p.canSeeWork(ctx, "", Preview, Work{Author: author, State: Draft}, Viewer(ctx))
+	return p.canSeeWork(Preview, Work{Author: author, State: Draft}, Viewer(ctx))
 }
 
 func (p Policy) CanSee(ctx context.Context, id model.ItemID, target Target) bool {
@@ -100,17 +111,17 @@ func (p Policy) CanSee(ctx context.Context, id model.ItemID, target Target) bool
 // work from a temporary outage. Never expose these errors to a reader.
 func (p Policy) Check(ctx context.Context, id model.ItemID, target Target) (bool, error) {
 	viewer := Viewer(ctx)
-	if viewer == "" || p.Lookup == nil || (viewer != Owner && !p.Authors.includes(viewer)) {
+	if viewer == "" || p.Lookup == nil {
 		return false, nil
 	}
 	work, err := p.Lookup(ctx, id)
 	if err != nil {
 		return false, err
 	}
-	return p.canSeeWork(ctx, id, target, work, viewer), nil
+	return p.canSeeWork(target, work, viewer), nil
 }
 
-func (p Policy) canSeeWork(ctx context.Context, id model.ItemID, target Target, work Work, viewer model.WriterID) bool {
+func (p Policy) canSeeWork(target Target, work Work, viewer model.WriterID) bool {
 	if !p.Authors.includes(work.Author) {
 		return false
 	}
@@ -129,13 +140,7 @@ func (p Policy) canSeeWork(ctx context.Context, id model.ItemID, target Target, 
 		if work.State != Published {
 			return false
 		}
-		if viewer == Owner {
-			return true
-		}
-		if target == Content && p.Shared != nil {
-			shared, err := p.Shared(ctx, id, viewer)
-			return err == nil && shared
-		}
+		return viewer == Owner || target == Content
 	}
 	return false
 }
