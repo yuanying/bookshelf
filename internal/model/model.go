@@ -1,7 +1,10 @@
 // Package model defines the items and reviews shared by the catalog, Web, and MCP.
 package model
 
-import "time"
+import (
+	"strings"
+	"time"
+)
 
 type Collection string
 
@@ -9,10 +12,14 @@ const (
 	CollectionKindle  Collection = "kindle"
 	CollectionNarou   Collection = "narou"
 	CollectionYukkuri Collection = "yukkuri"
+	CollectionWorks   Collection = "works"
 )
 
 // ItemID identifies an item across collections, independently of its file formats.
 type ItemID string
+
+// IsWork also recognizes reviews whose item is no longer indexed.
+func (id ItemID) IsWork() bool { return strings.HasPrefix(string(id), "works:") }
 
 // WriterID is an authenticated review writer's ID, not a book author's name.
 type WriterID string

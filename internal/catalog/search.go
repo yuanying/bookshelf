@@ -11,6 +11,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/yuanying/bookshelf/internal/audience"
 	"github.com/yuanying/bookshelf/internal/model"
 )
 
@@ -98,14 +99,18 @@ func ValidateStories(p SearchParams, first int) error {
 	if err != nil {
 		return err
 	}
-	_, _, _, err = searchQuery(p, maxStories)
+	_, _, _, err = searchQuery(p, maxStories, "")
 	return err
 }
 
 var ErrTooManyStories = errors.New("more than 500 stories; narrow the search or set a limit")
 
 func (idx *Index) search(ctx context.Context, p SearchParams, maxLimit int) (Page, error) {
-	sql, args, offset, err := searchQuery(p, maxLimit)
+	visible, err := idx.visibleWorks(ctx, p.Collection)
+	if err != nil {
+		return Page{}, err
+	}
+	sql, args, offset, err := searchQuery(p, maxLimit, visible)
 	if err != nil {
 		return Page{}, err
 	}
@@ -133,7 +138,34 @@ func (idx *Index) search(ctx context.Context, p SearchParams, maxLimit int) (Pag
 	return page, rows.Err()
 }
 
-func searchQuery(p SearchParams, maxLimit int) (string, []any, int, error) {
+// Pass only visible IDs to SQLite so filtering precedes ordering, limits and counts.
+func (idx *Index) visibleWorks(ctx context.Context, collection model.Collection) (string, error) {
+	if (collection != "" && collection != model.CollectionWorks) || audience.Viewer(ctx) == "" || idx.Works.Lookup == nil {
+		return "", nil
+	}
+	rows, err := idx.db.QueryContext(ctx, "SELECT id FROM items WHERE collection='works'")
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = rows.Close() }()
+	var ids []model.ItemID
+	for rows.Next() {
+		var id model.ItemID
+		if err := rows.Scan(&id); err != nil {
+			return "", err
+		}
+		if idx.Works.CanSee(ctx, id, audience.Content) {
+			ids = append(ids, id)
+		}
+	}
+	if err := rows.Err(); err != nil || len(ids) == 0 {
+		return "", err
+	}
+	data, err := json.Marshal(ids)
+	return string(data), err
+}
+
+func searchQuery(p SearchParams, maxLimit int, visible string) (string, []any, int, error) {
 	if p.Limit < 1 || p.Limit > maxLimit || p.MinRating != nil && *p.MinRating < 0 {
 		return "", nil, 0, ErrInvalidSearch
 	}
@@ -145,7 +177,7 @@ func searchQuery(p SearchParams, maxLimit int) (string, []any, int, error) {
 		}
 		offset = int(n)
 	}
-	from, order, args, err := searchSQL(p)
+	from, order, args, err := searchSQL(p, visible)
 	if err != nil {
 		return "", nil, 0, err
 	}
@@ -153,25 +185,47 @@ func searchQuery(p SearchParams, maxLimit int) (string, []any, int, error) {
 	return sql, args, offset, nil
 }
 
-func searchSQL(p SearchParams) (string, string, []any, error) {
+func searchSQL(p SearchParams, visible string) (string, string, []any, error) {
 	sql := "FROM items"
 	var where []string
 	var args []any
 	add := func(expr string, arg any) { where = append(where, expr); args = append(args, arg) }
 	order := "items.id"
 	if q := strings.TrimSpace(p.Query); q != "" {
-		sql += " JOIN terms ON terms.rowid=items.rowid"
 		if utf8.RuneCountInString(q) >= 3 {
-			add("terms MATCH ?", `"`+strings.ReplaceAll(q, `"`, `""`)+`"`)
+			phrase := `"` + strings.ReplaceAll(q, `"`, `""`) + `"`
+			if visible == "" {
+				sql += " JOIN terms ON terms.rowid=items.rowid"
+				add("terms MATCH ?", phrase)
+			} else {
+				// FTS rank depends on every document in a table. Use a fixed
+				// rank for works, so hidden works cannot reorder visible hits.
+				sql += ` JOIN (SELECT rowid AS rid,rank FROM terms WHERE terms MATCH ?
+ UNION ALL SELECT rowid,0 FROM work_terms WHERE work_terms MATCH ?) ON rid=items.rowid`
+				args = append(args, phrase, phrase)
+			}
 			order = "rank, items.id"
 		} else {
+			if visible == "" {
+				sql += " JOIN terms ON terms.rowid=items.rowid"
+			} else {
+				sql += ` JOIN (SELECT rowid AS rid,title,authors,synopsis,tags FROM terms
+ UNION ALL SELECT rowid,title,authors,synopsis,tags FROM work_terms) ON rid=items.rowid`
+			}
 			where = append(where, "(instr(lower(title),lower(?)) OR instr(lower(authors),lower(?)) OR instr(lower(synopsis),lower(?)) OR instr(lower(tags),lower(?)))")
 			args = append(args, q, q, q, q)
 		}
 	}
+	if p.Collection == "" || p.Collection == model.CollectionWorks {
+		if visible == "" {
+			where = append(where, "collection<>'works'")
+		} else {
+			add("(collection<>'works' OR items.id IN (SELECT value FROM json_each(?)))", visible)
+		}
+	}
 	switch p.Collection {
 	case "":
-	case model.CollectionKindle, model.CollectionNarou, model.CollectionYukkuri:
+	case model.CollectionKindle, model.CollectionNarou, model.CollectionYukkuri, model.CollectionWorks:
 		add("collection=?", p.Collection)
 	default:
 		return "", "", nil, ErrInvalidSearch
@@ -232,7 +286,7 @@ func (idx *Index) StoryNeighbors(ctx context.Context, id model.ItemID, p SearchP
 		return Neighbors{}, ErrInvalidSearch
 	}
 	p.Collection = model.CollectionYukkuri
-	from, order, args, err := searchSQL(p)
+	from, order, args, err := searchSQL(p, "")
 	if err != nil {
 		return Neighbors{}, err
 	}
@@ -281,12 +335,21 @@ type Author struct {
 // Authors lists the authors of a collection, those with the most items first.
 func (idx *Index) Authors(ctx context.Context, collection model.Collection) ([]Author, error) {
 	switch collection {
-	case model.CollectionKindle, model.CollectionNarou, model.CollectionYukkuri:
+	case model.CollectionKindle, model.CollectionNarou, model.CollectionYukkuri, model.CollectionWorks:
 	default:
 		return nil, ErrInvalidSearch
 	}
+	visible, err := idx.visibleWorks(ctx, collection)
+	if err != nil {
+		return nil, err
+	}
+	if visible == "" {
+		visible = "[]"
+	}
 	rows, err := idx.db.QueryContext(ctx, `SELECT value, COUNT(*), SUM(rating), MAX(published)
- FROM items, json_each(items.doc,'$.authors') WHERE collection=? AND value IS NOT NULL GROUP BY value ORDER BY COUNT(*) DESC, value`, collection)
+ FROM items, json_each(items.doc,'$.authors') WHERE collection=? AND value IS NOT NULL
+ AND (collection<>'works' OR items.id IN (SELECT value FROM json_each(?)))
+ GROUP BY value ORDER BY COUNT(*) DESC, value`, collection, visible)
 	if err != nil {
 		return nil, err
 	}

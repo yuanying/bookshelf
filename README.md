@@ -75,7 +75,7 @@ make build
 | 名前 | 意味 |
 | --- | --- |
 | `query` | 題、著者、あらすじ、タグに含まれる文字列。3 文字以上は FTS5 trigram、短い語は部分一致で検索します。 |
-| `collection` | `kindle`、`narou`、`yukkuri` のいずれか |
+| `collection` | `kindle`、`narou`、`yukkuri`、`works` のいずれか |
 | `author` | 著者名の完全一致 |
 | `date_from`、`date_to` | 日本時間の年月日 `YYYY-MM-DD`。両端を含みます。 |
 | `min_rating` | 評価の下限。0 でも未評価は除きます。 |
@@ -84,7 +84,11 @@ make build
 
 ## ダウンロード
 
-本人と住人は同じ URL を使います。本棚は `Gated-Assertion` の署名、発行者、対象ホスト、有効期間と主体の存在を確認し、失敗すると `401` を返します。`/files/` では書き手の対応表を使いません。gated の NetworkRoleBinding で住人の ServiceAccount に許可するのは `GET /files/*` だけです。
+本人と住人は同じ URL を使います。本棚は `Gated-Assertion` の署名、発行者、対象ホスト、有効期間と主体の存在を確認し、失敗すると `401` を返します。住人の作品以外は、書き手や作者の対応表にない住人も取得できます。gated の NetworkRoleBinding で住人の ServiceAccount に許可するのは `GET /files/*` だけです。
+
+住人の作品（`works`）に限り、本人は書き手の対応表の `yuanying`、作者は別の対応表 `BOOKSHELF_WORK_AUTHORS`（`-work-authors` が優先）で識別します。例は `system:serviceaccount:example:writer-a=writer-a,system:serviceaccount:example:writer-b=writer-b` です。右辺は書斎の住人 ID に合わせます。空なら作者なしです。主体や作者の重複、Web の書き手や中継の主体、作者名 `yuanying`、不正な形式は起動時に拒否します。作者に Web API の権限は付きません。
+
+作品の取り込みと公開状態の接続はまだないため、今は `works` を指定しても検索結果は空です。見られない作品は件数や感想の一覧にも出ません。従来の感想 API と書斎の道具では作品の感想を上書き・削除できません。
 
 - `GET /files/items/{id}.{format}` は Kindle と narou の原本をそのまま返します。`files` にある形式（`epub`、`mobi`）を指定します。指定の形式がなければ `404` です。途中から再開するには `Range` を使います。
 - `GET /files/bundle.epub?collection=yukkuri&sort=rating&limit=100` は評価上位 100 件の SS を一冊の縦書き EPUB にまとめます。`collection=yukkuri` は必須です。語、著者、日付、最低評価、並び順は目録と同じです。

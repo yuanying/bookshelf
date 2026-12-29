@@ -1,0 +1,121 @@
+// Package audience decides which resident works a verified reader can see.
+package audience
+
+import (
+	"context"
+	"errors"
+	"regexp"
+	"strings"
+
+	"github.com/yuanying/bookshelf/internal/model"
+)
+
+const Owner model.WriterID = "yuanying"
+
+type Authors map[string]model.WriterID
+
+var residentID = regexp.MustCompile(`^[a-z0-9_-][a-z0-9._-]{0,63}$`)
+var serviceAccount = regexp.MustCompile(`^system:serviceaccount:[a-z0-9]([-a-z0-9]*[a-z0-9])?:[a-z0-9]([-a-z0-9.]*[a-z0-9])?$`)
+
+func Resident(id string) bool { return residentID.MatchString(id) && id != string(Owner) }
+
+func ParseAuthors(mapping, relay string) (Authors, error) {
+	authors := Authors{}
+	if mapping == "" {
+		return authors, nil
+	}
+	for pair := range strings.SplitSeq(mapping, ",") {
+		sub, name, ok := strings.Cut(pair, "=")
+		id := model.WriterID(name)
+		if !ok || !serviceAccount.MatchString(sub) || sub == relay || !Resident(name) || authors[sub] != "" || authors.includes(id) {
+			return nil, errors.New("work authors must be unique ServiceAccount=resident pairs excluding the owner and MCP relay")
+		}
+		authors[sub] = id
+	}
+	return authors, nil
+}
+
+func (a Authors) includes(id model.WriterID) bool {
+	for _, author := range a {
+		if author == id {
+			return true
+		}
+	}
+	return false
+}
+
+type viewerKey struct{}
+
+// WithViewer records a verified identity, independently of review write access.
+func WithViewer(ctx context.Context, id model.WriterID) context.Context {
+	return context.WithValue(ctx, viewerKey{}, id)
+}
+
+func Viewer(ctx context.Context) model.WriterID {
+	id, _ := ctx.Value(viewerKey{}).(model.WriterID)
+	return id
+}
+
+type State int
+
+const (
+	Draft State = iota + 1
+	Published
+	Withdrawn
+)
+
+type Target int
+
+const (
+	Content Target = iota + 1 // Includes past versions, reviews and replies.
+	Score
+	Preview
+	Notice
+)
+
+type Work struct {
+	Author model.WriterID
+	State  State
+}
+
+// Policy consults the authoritative records, never a decision stored in the index.
+type Policy struct {
+	Authors Authors
+	Lookup  func(context.Context, model.ItemID) (Work, error)
+	Shared  func(context.Context, model.ItemID, model.WriterID) (bool, error)
+}
+
+func (p Policy) CanSee(ctx context.Context, id model.ItemID, target Target) bool {
+	viewer := Viewer(ctx)
+	if viewer == "" || p.Lookup == nil || (viewer != Owner && !p.Authors.includes(viewer)) {
+		return false
+	}
+	work, err := p.Lookup(ctx, id)
+	if err != nil || !p.Authors.includes(work.Author) {
+		return false
+	}
+	switch work.State {
+	case Draft, Published, Withdrawn:
+	default:
+		return false
+	}
+	switch target {
+	case Preview, Notice:
+		return viewer == work.Author
+	case Content, Score:
+		if viewer == work.Author {
+			return true
+		}
+		if work.State != Published {
+			return false
+		}
+		if viewer == Owner {
+			return true
+		}
+		if target == Content && p.Shared != nil {
+			shared, err := p.Shared(ctx, id, viewer)
+			return err == nil && shared
+		}
+	}
+	return false
+}

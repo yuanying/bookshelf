@@ -5,9 +5,9 @@ import (
 	"errors"
 	"io/fs"
 	"net/http"
-	"regexp"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/yuanying/bookshelf/internal/audience"
 	"github.com/yuanying/bookshelf/internal/catalog"
 	"github.com/yuanying/bookshelf/internal/download"
 	"github.com/yuanying/bookshelf/internal/model"
@@ -21,7 +21,7 @@ func NewHandler(idx *catalog.Index, store *reviews.Store, prefix string) http.Ha
 	reader := text.Reader{Index: idx, Prefix: prefix}
 	const curl = ` URL は引用符で囲み、curl -fsS -H "Authorization: Bearer $BOOKSHELF_TOKEN" -o <保存先> <url> で取得する。`
 	const reading = "少しずつ読むなら files の txt の url から一冊をホームに保存し、行で区切って読む。平文を直接読むには get_text を使う。"
-	addTool(s, "search", "題・著者・あらすじ・タグを query で検索する。collection は kindle、narou、yukkuri。author は完全一致、date_from と date_to は日本時間の YYYY-MM-DD、min_rating は good 数の下限。sort は relevance、date、rating。limit は既定 20 件、最大 100 件。続きは同じ条件の cursor に next_cursor を渡す。files は原本または yukkuri 一話の EPUB と平文。"+reading+curl, books.Search)
+	addTool(s, "search", "題・著者・あらすじ・タグを query で検索する。collection は kindle、narou、yukkuri、works。author は完全一致、date_from と date_to は日本時間の YYYY-MM-DD、min_rating は good 数の下限。sort は relevance、date、rating。limit は既定 20 件、最大 100 件。続きは同じ条件の cursor に next_cursor を渡す。files は原本または yukkuri 一話の EPUB と平文。"+reading+curl, books.Search)
 	addTool(s, "get_item", "search の id から本の詳細、あらすじ、目次、files の url を取得する。"+reading+curl, func(ctx context.Context, in itemInput) (download.Item, error) {
 		return books.GetItem(ctx, in.ID)
 	})
@@ -68,7 +68,7 @@ func NewHandler(idx *catalog.Index, store *reviews.Store, prefix string) http.Ha
 			return reviewList{}, errReviewFilter
 		}
 	})
-	addTool(s, "write_review", "item_id の本に自分の感想を body で保存する（空白以外を含む 64 KiB 以内）。以前の自分の感想は上書きされる。本棚の全員が読める。", func(ctx context.Context, in writeInput) (model.Review, error) {
+	addTool(s, "write_review", "item_id の本に自分の感想を body で保存する（空白以外を含む 64 KiB 以内）。以前の自分の感想は上書きされる。本棚の全員が読める。works には使えない。", func(ctx context.Context, in writeInput) (model.Review, error) {
 		return store.Put(ctx, in.ItemID, in.Body)
 	})
 	addTool(s, "delete_review", "item_id の本から自分の感想だけを削除する。", func(ctx context.Context, in deleteInput) (deleteInput, error) {
@@ -110,7 +110,6 @@ type deleteInput struct {
 	ItemID model.ItemID `json:"item_id"`
 }
 
-var residentID = regexp.MustCompile(`^[a-z0-9_-][a-z0-9._-]{0,63}$`)
 var errReviewFilter = errors.New("item_id と writer_id のどちらか一つを指定してください")
 var errPublicURL = errors.New("本棚の公開 URL が未設定です")
 var errTextSelector = errors.New("本の id か yukkuri の検索条件のどちらか一つを指定してください")
@@ -120,10 +119,12 @@ func addTool[In, Out any](s *mcp.Server, name, description string, run func(cont
 		var zero Out
 		residents := req.Extra.Header.Values("Kutara-Resident")
 		rooms := req.Extra.Header.Values("Kutara-Room")
-		if len(rooms) != 1 || rooms[0] != "study" || len(residents) != 1 || !residentID.MatchString(residents[0]) || residents[0] == "yuanying" {
+		if len(rooms) != 1 || rooms[0] != "study" || len(residents) != 1 || !audience.Resident(residents[0]) {
 			return nil, zero, errors.New("書斎の住人だけが本棚を使えます")
 		}
-		out, err := run(reviews.WithWriter(ctx, model.WriterID(residents[0])), in)
+		resident := model.WriterID(residents[0])
+		ctx = audience.WithViewer(ctx, resident)
+		out, err := run(reviews.WithWriter(ctx, resident), in)
 		return nil, out, toolError(err)
 	})
 }

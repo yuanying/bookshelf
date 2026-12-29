@@ -16,11 +16,13 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"github.com/yuanying/bookshelf/internal/audience"
 	"github.com/yuanying/bookshelf/internal/model"
 	"github.com/yuanying/bookshelf/internal/storage"
 )
 
 type Index struct {
+	Works    audience.Policy
 	root     *os.Root
 	db       *sql.DB
 	scanning sync.Mutex
@@ -50,6 +52,16 @@ CREATE TABLE IF NOT EXISTS items(
  rating INTEGER
 );
 CREATE VIRTUAL TABLE IF NOT EXISTS terms USING fts5(title, authors, synopsis, tags, tokenize='trigram');
+-- Keep private documents out of the corpus statistics used by FTS5 rank.
+CREATE VIRTUAL TABLE IF NOT EXISTS work_terms USING fts5(title, authors, synopsis, tags, tokenize='trigram');
+CREATE TRIGGER IF NOT EXISTS index_work AFTER INSERT ON items WHEN new.collection='works' BEGIN
+ INSERT INTO work_terms(rowid,title,authors,synopsis,tags)
+ VALUES(new.rowid,json_extract(new.doc,'$.title'),(SELECT group_concat(value,char(10)) FROM json_each(new.doc,'$.authors')),
+ json_extract(new.doc,'$.synopsis'),(SELECT group_concat(value,char(10)) FROM json_each(new.doc,'$.tags')));
+END;
+CREATE TRIGGER IF NOT EXISTS remove_work AFTER DELETE ON items WHEN old.collection='works' BEGIN
+ DELETE FROM work_terms WHERE rowid=old.rowid;
+END;
 CREATE TRIGGER IF NOT EXISTS remove_terms AFTER DELETE ON items BEGIN
  DELETE FROM terms WHERE rowid=old.rowid;
 END;
@@ -76,24 +88,30 @@ func (idx *Index) Close() error { return errors.Join(idx.db.Close(), idx.root.Cl
 func (idx *Index) GetItem(ctx context.Context, id model.ItemID) (model.Item, error) {
 	var item model.Item
 	var doc []byte
-	err := idx.db.QueryRowContext(ctx, "SELECT doc FROM items WHERE id=?", id).Scan(&doc)
+	var collection model.Collection
+	err := idx.db.QueryRowContext(ctx, "SELECT collection,doc FROM items WHERE id=?", id).Scan(&collection, &doc)
 	if errors.Is(err, sql.ErrNoRows) {
 		return item, fs.ErrNotExist
 	}
 	if err != nil {
 		return item, err
 	}
+	if collection == model.CollectionWorks && !idx.Works.CanSee(ctx, id, audience.Content) {
+		return item, fs.ErrNotExist
+	}
 	err = json.Unmarshal(doc, &item)
 	return item, err
 }
 
-// ExistingItems checks a batch of IDs without loading their metadata or tables of contents.
+// ExistingItems returns true for indexed items and false for missing items.
+// Omit inaccessible works entirely, including those no longer in the index.
 func (idx *Index) ExistingItems(ctx context.Context, ids []model.ItemID) (map[model.ItemID]bool, error) {
 	data, err := json.Marshal(ids)
 	if err != nil {
 		return nil, err
 	}
-	rows, err := idx.db.QueryContext(ctx, "SELECT id FROM items WHERE id IN (SELECT value FROM json_each(?))", string(data))
+	rows, err := idx.db.QueryContext(ctx, `SELECT DISTINCT requested.value,coalesce(items.collection,'')
+ FROM json_each(?) requested LEFT JOIN items ON items.id=requested.value WHERE requested.value IS NOT NULL`, string(data))
 	if err != nil {
 		return nil, err
 	}
@@ -101,10 +119,14 @@ func (idx *Index) ExistingItems(ctx context.Context, ids []model.ItemID) (map[mo
 	found := make(map[model.ItemID]bool, len(ids))
 	for rows.Next() {
 		var id model.ItemID
-		if err := rows.Scan(&id); err != nil {
+		var collection model.Collection
+		if err := rows.Scan(&id, &collection); err != nil {
 			return nil, err
 		}
-		found[id] = true
+		if (collection == model.CollectionWorks || id.IsWork()) && !idx.Works.CanSee(ctx, id, audience.Content) {
+			continue
+		}
+		found[id] = collection != ""
 	}
 	return found, rows.Err()
 }
@@ -144,7 +166,8 @@ func (idx *Index) Scan(ctx context.Context) (Stats, error) {
 	}
 	defer func() { _ = tx.Rollback() }()
 	s := scan{ctx: ctx, tx: tx, fs: idx.root.FS(), old: make(map[model.ItemID]string), stats: Stats{Counts: make(map[model.Collection]int)}}
-	rows, err := tx.QueryContext(ctx, "SELECT id,stamp FROM items")
+	// This scan reconciles only NFS originals, not resident repositories.
+	rows, err := tx.QueryContext(ctx, "SELECT id,stamp,collection FROM items")
 	if err != nil {
 		return Stats{}, err
 	}
@@ -152,8 +175,15 @@ func (idx *Index) Scan(ctx context.Context) (Stats, error) {
 	for rows.Next() {
 		var id model.ItemID
 		var stamp string
-		if err := rows.Scan(&id, &stamp); err != nil {
+		var collection model.Collection
+		if err := rows.Scan(&id, &stamp, &collection); err != nil {
 			return Stats{}, err
+		}
+		if collection == model.CollectionWorks {
+			if idx.Works.CanSee(ctx, id, audience.Content) {
+				s.stats.Counts[collection]++
+			}
+			continue
 		}
 		s.old[id] = stamp
 	}
@@ -259,6 +289,9 @@ func (s *scan) add(item model.Item, metadataStamp string, read func(*model.Item)
 	result, err := s.tx.ExecContext(s.ctx, "INSERT INTO items(id,stamp,doc,collection,published,rating) VALUES(?,?,?,?,?,?)", item.ID, stamp, string(doc), item.Collection, published, item.Rating)
 	if err != nil {
 		return err
+	}
+	if item.Collection == model.CollectionWorks {
+		return nil
 	}
 	rowid, err := result.LastInsertId()
 	if err != nil {

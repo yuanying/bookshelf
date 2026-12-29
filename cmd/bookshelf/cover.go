@@ -146,7 +146,11 @@ func serveCover(w http.ResponseWriter, r *http.Request, idx *catalog.Index, cach
 	}
 	w.Header().Set("Content-Type", mediaType)
 	w.Header().Set("ETag", tag)
-	w.Header().Set("Cache-Control", "private, max-age=86400")
+	if item.Collection == model.CollectionWorks {
+		w.Header().Set("Cache-Control", "no-store")
+	} else {
+		w.Header().Set("Cache-Control", "private, max-age=86400")
+	}
 	// An SVG cover opened as a document must not run its scripts on this origin.
 	w.Header().Set("Content-Security-Policy", "sandbox")
 	w.Header().Set("X-Content-Type-Options", "nosniff")

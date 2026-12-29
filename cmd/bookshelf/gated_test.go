@@ -51,7 +51,7 @@ func TestGatedOnlyAdmitsAssertionsForThisSiteAndMappedSubject(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	protect, err := gatedProtection("github:alice=reader", "", transport)
+	protect, err := gatedProtection("github:alice=reader", "", "", transport)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -99,14 +99,14 @@ func TestGatedOnlyAdmitsAssertionsForThisSiteAndMappedSubject(t *testing.T) {
 }
 
 func TestGatedRejectsNonServiceAccountRelay(t *testing.T) {
-	if _, err := gatedProtection("", "github:yuanying", nil); err == nil {
+	if _, err := gatedProtection("", "github:yuanying", "", nil); err == nil {
 		t.Fatal("accepted a GitHub account as the MCP relay")
 	}
 }
 
 func TestGatedRejectsRelayInWebWriters(t *testing.T) {
 	const relay = "system:serviceaccount:natsumi:mcp-relay"
-	if _, err := gatedProtection(relay+"=reader", relay, nil); err == nil {
+	if _, err := gatedProtection(relay+"=reader", relay, "", nil); err == nil {
 		t.Fatal("accepted the MCP relay as a web writer")
 	}
 }
@@ -114,7 +114,7 @@ func TestGatedRejectsRelayInWebWriters(t *testing.T) {
 func TestGatedSeparatesRelayResidentAndWebWriter(t *testing.T) {
 	const relay = "system:serviceaccount:natsumi:mcp-relay"
 	key, transport := testGated(t)
-	protect, err := gatedProtection("github:yuanying=yuanying", relay, transport)
+	protect, err := gatedProtection("github:yuanying=yuanying", relay, "", transport)
 	if err != nil {
 		t.Fatal(err)
 	}
