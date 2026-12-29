@@ -13,6 +13,7 @@ import (
 	"time"
 
 	jose "github.com/go-jose/go-jose/v4"
+	"github.com/yuanying/bookshelf/internal/audience"
 	"github.com/yuanying/bookshelf/internal/model"
 	"github.com/yuanying/bookshelf/internal/reviews"
 )
@@ -23,14 +24,21 @@ const (
 )
 
 type protection struct {
+	authors         audience.Authors
 	web, files, mcp func(http.Handler) http.Handler
 }
 
-func gatedProtection(mapping, relay string, transport http.RoundTripper) (protection, error) {
+func gatedProtection(mapping, relay, workAuthors string, transport http.RoundTripper) (protection, error) {
 	var protect protection
 	if relay != "" && (!strings.HasPrefix(relay, "system:serviceaccount:") || strings.ContainsAny(relay, " \t\r\n")) {
 		return protect, errors.New("MCP requires the relay ServiceAccount username")
 	}
+	authors, err := audience.ParseAuthors(workAuthors, relay)
+	if err != nil {
+		return protect, err
+	}
+	protect.authors = authors
+	writers := make(map[string]model.WriterID)
 	keys := &gatedKeys{client: &http.Client{
 		Transport:     transport,
 		Timeout:       5 * time.Second,
@@ -38,19 +46,26 @@ func gatedProtection(mapping, relay string, transport http.RoundTripper) (protec
 	}}
 	protect.files = func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if keys.subject(r) == "" {
+			sub := keys.subject(r)
+			if sub == "" {
 				unauthorized(w, r)
 				return
 			}
-			next.ServeHTTP(w, r)
+			viewer := authors[sub]
+			if writers[sub] == audience.Owner {
+				viewer = audience.Owner
+			}
+			next.ServeHTTP(w, r.WithContext(audience.WithViewer(r.Context(), viewer)))
 		})
 	}
 	if mapping != "" {
-		writers := make(map[string]model.WriterID)
 		for pair := range strings.SplitSeq(mapping, ",") {
 			sub, writer, ok := strings.Cut(pair, "=")
 			if !ok || sub == "" || writer == "" || strings.ContainsAny(pair, " \t\r\n") || strings.Contains(writer, "=") || writers[sub] != "" {
 				return protect, errors.New("gated writers must be unique subject=writer pairs separated by commas")
+			}
+			if authors[sub] != "" {
+				return protect, errors.New("a work author cannot be a gated writer")
 			}
 			if sub == relay {
 				return protect, errors.New("the MCP relay cannot be a gated writer")
@@ -64,7 +79,11 @@ func gatedProtection(mapping, relay string, transport http.RoundTripper) (protec
 					unauthorized(w, r)
 					return
 				}
-				next.ServeHTTP(w, r.WithContext(reviews.WithWriter(r.Context(), writer)))
+				ctx := reviews.WithWriter(r.Context(), writer)
+				if writer == audience.Owner {
+					ctx = audience.WithViewer(ctx, writer)
+				}
+				next.ServeHTTP(w, r.WithContext(ctx))
 			})
 		}
 	}

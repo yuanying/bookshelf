@@ -69,6 +69,9 @@ func (s *Store) Put(ctx context.Context, id model.ItemID, body string) (model.Re
 	if len(body) > MaxBodyBytes || !utf8.ValidString(body) || strings.TrimSpace(body) == "" {
 		return model.Review{}, ErrInvalidBody
 	}
+	if id.IsWork() {
+		return model.Review{}, fs.ErrNotExist
+	}
 	found, err := s.index.ExistingItems(ctx, []model.ItemID{id})
 	if err != nil {
 		return model.Review{}, err
@@ -87,6 +90,10 @@ func (s *Store) Delete(ctx context.Context, id model.ItemID) error {
 	writer := Writer(ctx)
 	if writer == "" {
 		return ErrNoWriter
+	}
+	// Deleting an absent review is also a no-op.
+	if id.IsWork() {
+		return nil
 	}
 	_, err := s.db.ExecContext(ctx, "DELETE FROM reviews WHERE item_id=? AND writer_id=?", id, writer)
 	return err
@@ -144,12 +151,20 @@ func (s *Store) list(ctx context.Context, filter, value string) ([]Entry, error)
 	if err := rows.Err(); err != nil || len(entries) == 0 {
 		return entries, err
 	}
+	// Check access after exhausting rows: sharing records may use this
+	// same SQLite connection, including for works no longer indexed.
 	found, err := s.index.ExistingItems(ctx, ids)
 	if err != nil {
 		return nil, err
 	}
-	for i := range entries {
-		entries[i].ItemMissing = !found[entries[i].ItemID]
+	visible := entries[:0]
+	for _, entry := range entries {
+		exists, visibleItem := found[entry.ItemID]
+		if !visibleItem {
+			continue
+		}
+		entry.ItemMissing = !exists
+		visible = append(visible, entry)
 	}
-	return entries, nil
+	return visible, nil
 }
