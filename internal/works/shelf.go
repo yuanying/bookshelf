@@ -227,6 +227,24 @@ func (s *Shelf) read(author model.WriterID, repo *repository) (map[string]entry,
 	return out, nil
 }
 
+// Edition omits the git history, which belongs to the author alone.
+type Edition struct {
+	Number      int       `json:"version"`
+	PublishedAt time.Time `json:"published_at"`
+}
+
+func (s *Shelf) Editions(ctx context.Context, id model.ItemID) ([]Edition, error) {
+	_, _, e, err := s.find(id)
+	if err != nil || !s.index.Works.CanSee(ctx, id, audience.Content) {
+		return nil, fs.ErrNotExist
+	}
+	list := make([]Edition, 0, len(e.versions))
+	for _, v := range slices.Backward(e.versions) {
+		list = append(list, Edition{v.Number, v.PublishedAt})
+	}
+	return list, nil
+}
+
 // Read resolves only recorded versions. Zero selects the current handoff.
 func (s *Shelf) Read(ctx context.Context, id model.ItemID, version int, prefix string) (manuscript.Result, error) {
 	return s.readVersion(ctx, id, version, prefix, fullBook)

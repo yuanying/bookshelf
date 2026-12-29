@@ -157,7 +157,7 @@ func shelfHandler(idx *catalog.Index, store *reviews.Store, protect protection, 
 		api := http.NewServeMux()
 		registerCatalog(api, idx, daily, shelf)
 		if shelf != nil {
-			registerContests(api, shelf)
+			registerWorkCatalog(api, shelf)
 		}
 		registerText(api, idx, shelf)
 		registerReading(api, idx, shelf)

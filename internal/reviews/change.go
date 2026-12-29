@@ -19,16 +19,19 @@ type Brief struct {
 }
 
 func (b Brief) valid() bool {
-	return b.ID != "" && b.Authors != nil && (b.Collection == "kindle" || b.Collection == "narou" || b.Collection == "yukkuri")
+	return b.ID != "" && b.Authors != nil && (b.Collection == "kindle" || b.Collection == "narou" || b.Collection == "yukkuri" || b.Collection == "works")
 }
 
 type Locator struct {
+	Version  int      `json:"version,omitempty"`
 	CFI      string   `json:"cfi"`
 	Fraction *float64 `json:"fraction"`
 	Label    string   `json:"label"`
 }
 
-func (l Locator) valid() bool { return l.Fraction != nil && *l.Fraction >= 0 && *l.Fraction <= 1 }
+func (l Locator) valid() bool {
+	return l.Version >= 0 && l.Fraction != nil && *l.Fraction >= 0 && *l.Fraction <= 1
+}
 
 type Reading struct {
 	Book     Brief      `json:"book"`

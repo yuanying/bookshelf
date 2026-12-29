@@ -72,7 +72,11 @@ func openWorks(books, root string, idx *catalog.Index, store *reviews.Store, aut
 	return works.Open(root, idx, store, authors, names), nil
 }
 
-func registerContests(mux *http.ServeMux, shelf *works.Shelf) {
+func registerWorkCatalog(mux *http.ServeMux, shelf *works.Shelf) {
+	mux.HandleFunc("GET /api/works/{id}/versions", func(w http.ResponseWriter, r *http.Request) {
+		list, err := shelf.Editions(r.Context(), model.ItemID(r.PathValue("id")))
+		respond(w, list, err)
+	})
 	mux.HandleFunc("GET /api/contests", func(w http.ResponseWriter, r *http.Request) {
 		groups, err := shelf.Contests(r.Context())
 		respond(w, map[string]any{"contests": groups}, err)
