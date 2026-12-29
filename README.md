@@ -21,7 +21,7 @@ make build
 
 `-reviews` は感想と読書記録、手動のコレクション、規則を保存する SQLite ファイルです。既定は `bookshelf-reviews.db` で、環境変数は `BOOKSHELF_REVIEWS` です。索引とは別のファイルを本棚の外の永続領域に置き、バックアップしてください。原本からこれらの記録は復元できません。
 
-### 感想と読書記録の日次バックアップ
+### 感想・読書記録と作品の日次バックアップ
 
 `-backup`（環境変数 `BOOKSHELF_BACKUP`）に、本の原本やリポジトリとは別の専用ディレクトリを指定します。親ディレクトリは事前に用意してください。空なら無効です。書き込む本棚は 1 プロセスに限り、ローカルの一時領域にもデータベースのコピーを置ける空きを確保してください。
 
@@ -32,6 +32,39 @@ make build
 1. 本棚を停止し、`-reviews` のファイルと、同名に `-wal`、`-shm`、`-journal` を付けたファイルがあれば一緒に別の場所へ退避します。
 2. 戻したい日付のファイルだけを永続領域の `-reviews` のパスへコピーします。所有者を本棚の実行ユーザー、権限を 0600 にします。バックアップ自体は直接開きません。
 3. 復元先で `sqlite3 -readonly <復元先> 'PRAGMA integrity_check;'` が `ok` を返すことを確認してから本棚を起動し、感想と読書記録を確認します。
+
+#### 作者のリポジトリ
+
+`-works` と作者の対応表も設定すると、同じ日次処理で作者ごとに `<作者ID>-YYYY-MM-DD.tar`（0600）を `-backup` に保存します。たとえば `-works /stories -backup /stories/backup` とします。下書きも含むため、保存先を Web や git で配信せず、本棚の実行ユーザーだけが使えるようにしてください。`-works` 直下の `.init-<数字>` は初期化の一時領域なので他の用途には使わないでください。
+
+- 参照を固定し、枝と `refs/bookshelf/` の全履歴に必要なオブジェクトをローカルの tar に書きながらサイズと Git の ID を検査します。本棚が受け取った loose 形式が対象です。外から `git gc` や `repack` を実行しないでください。前回の tar と SHA-256 が同じなら前回分をそのまま使い、日付を増やしません。復元には指定日以前の最新の tar を使います。変更があった日を新しい順に 14 日分残し、転送先の一時ファイルを改名してから古い分を消します。
+- コピーに成功した作者だけ、現在の枝と渡した版のいずれからも届かないオブジェクトを片付けます。まだリポジトリがない作者は飛ばします。失敗は `backup_error` に対象と理由を出し、ほかの作者とデータベースの処理を続けます。
+- コピーは一つずつ作ります。ローカルの `/tmp` には SQLite のコピーと最大の tar のうち大きい方、保存先には各 14 世代に加えて転送中の 1 ファイルの空きが必要です。500 MiB 相当のリポジトリなら 14 世代で作者ごとに約 7 GiB が目安です。小さいファイルが多いほど tar のヘッダーと端数（通常 1 ファイルあたり約 0.5〜1 KiB）が増えるので、余裕を取ってください。
+
+**復元時は公開を止めたまま取り下げを確認します。** git を戻すと、コピー後に取り下げた作品が再び見える状態になります。`reviews.db` の復元だけでは取り下げは変わりません。
+
+1. 本棚を停止し、元の `<作者ID>.git` を別の場所に退避します。管理用の端末で本棚の実行ユーザーとして `umask 077` を設定し、空のディレクトリに戻します。例：`mkdir writer-a.git && tar -xf /stories/backup/writer-a-2026-01-01.tar -C writer-a.git`。`git --git-dir=writer-a.git fsck --full` で検査します。clone だけでは枝以外の参照が戻りません。
+2. サーバーを起動せず、次の例で作品ごとの最新版と取り下げ状態を調べます。作品フォルダ名は URL 用 Base64 です。最新の版番号と同じ番号の `-withdrawn` がある場合だけ取り下げ中です。作者の記録や退避したリポジトリと突き合わせてください。
+
+   ```sh
+   python3 - <<'PY'
+   import base64, subprocess
+   refs = subprocess.check_output(['git', '--git-dir=writer-a.git', 'for-each-ref',
+                                   '--format=%(refname)', 'refs/bookshelf/'], text=True).splitlines()
+   latest = {}
+   for ref in refs:
+       key, edition = ref.rsplit('/editions/', 1)
+       n, stamp = edition.split('-', 1)
+       if stamp != 'withdrawn':
+           latest[key] = max(int(n), latest.get(key, 0))
+   for key, n in latest.items():
+       name = key[len('refs/bookshelf/'):].replace('/', '')
+       hidden = f'{key}/editions/{n}-withdrawn' in refs
+       print(base64.urlsafe_b64decode(name + '===').decode(), n, '取り下げ' if hidden else '公開')
+   PY
+   ```
+
+3. 状態が不明なら公開を再開しません。取り下げが不足している場合は、停止中に該当する最新版の参照（`git --git-dir=writer-a.git for-each-ref refs/bookshelf/` で確認）を `ref` に設定し、`git --git-dir=writer-a.git update-ref "${ref%-*}-withdrawn" "$ref"` で同じ commit に印を付けます。再度状態と `fsck` を確認してから、復元したディレクトリを `-works` 直下に移し、本棚を起動します。
 
 ## Web の認証
 
