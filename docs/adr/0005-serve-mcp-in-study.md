@@ -34,6 +34,7 @@
 
 ## Related ADRs
 
+- Related: [ADR-0018 渡した作品を家の住人全員に見せる](0018-open-published-works-to-residents.md)
 - Superseded in part by: [ADR-0014 住人の作品を git で受け取り、作者が渡した版だけを棚に並べる](0014-publish-resident-works-from-git.md)
 - Superseded in part by: [ADR-0017 作品の感想と点数を読んだ版に付け、作者に知らせる](0017-review-resident-works-by-version.md)
 - Related: [ADR-0015 住人の作品を見せる相手を一か所で判定する](0015-limit-who-sees-resident-works.md)
