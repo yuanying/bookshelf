@@ -192,7 +192,7 @@ function Home({ library, revision }: { library: Library; revision: number }) {
   const narou = of("narou").sort(newest);
   return (
     <>
-      {stories.kind === "ready" && stories.data.backup_error && <p role="alert">感想と読書記録のバックアップに失敗しました（{stories.data.backup_error}）</p>}
+      {stories.kind === "ready" && stories.data.backup_error && <p role="alert">バックアップに失敗しました：{stories.data.backup_error}</p>}
       <ContinueReading library={library} />
       {kindle.length > 0 && <section className="shelf-section" aria-labelledby="shelf-kindle">
         <h2 className="section-title" id="shelf-kindle">

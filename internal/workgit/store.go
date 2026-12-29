@@ -22,6 +22,7 @@ type Store struct {
 	root     string
 	limits   Limits
 	locks    sync.Map
+	initMu   sync.Mutex
 	pushSlot chan struct{}
 }
 
@@ -84,6 +85,8 @@ func (s *Store) open(author string, create bool) (*git.Repository, error) {
 // Publish only a complete bare directory. An interrupted initialization
 // leaves the final name free for the next request, even on the same mount.
 func (s *Store) initRepo(dir string) error {
+	s.initMu.Lock()
+	defer s.initMu.Unlock()
 	tmp, err := os.MkdirTemp(s.root, ".init-")
 	if err != nil {
 		return err
