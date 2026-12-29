@@ -7,18 +7,13 @@ import (
 	"crypto/rand"
 	"encoding/xml"
 	"fmt"
-	"hash/crc32"
 	"io"
 	"strings"
 	"time"
 
 	"github.com/yuanying/bookshelf/internal/catalog"
+	"github.com/yuanying/bookshelf/internal/epubzip"
 )
-
-const container = `<?xml version="1.0" encoding="UTF-8"?>
-<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container" version="1.0">
-<rootfiles><rootfile full-path="book.opf" media-type="application/oebps-package+xml"/></rootfiles>
-</container>`
 
 const styles = `html { writing-mode: vertical-rl; -webkit-writing-mode: vertical-rl; -epub-writing-mode: vertical-rl; }
 .meta { font-size: 0.8em; }
@@ -64,26 +59,9 @@ func (b *book) add(name, content string) error {
 	return err
 }
 
-// EPUB requires mimetype first, uncompressed and without extra fields.
-func (b *book) mimetype() error {
-	const mime = "application/epub+zip"
-	w, err := b.zip.CreateRaw(&zip.FileHeader{
-		Name: "mimetype", Method: zip.Store, CRC32: crc32.ChecksumIEEE([]byte(mime)),
-		CompressedSize64: uint64(len(mime)), UncompressedSize64: uint64(len(mime)),
-	})
-	if err != nil {
-		return err
-	}
-	_, err = io.WriteString(w, mime)
-	return err
-}
-
 func Write(ctx context.Context, out io.Writer, idx *catalog.Index, title string, stories []catalog.Hit) error {
 	b := book{zip: zip.NewWriter(out)}
-	if err := b.mimetype(); err != nil {
-		return err
-	}
-	if err := b.add("META-INF/container.xml", container); err != nil {
+	if err := epubzip.Header(b.zip); err != nil {
 		return err
 	}
 	if err := b.add("style.css", styles); err != nil {
