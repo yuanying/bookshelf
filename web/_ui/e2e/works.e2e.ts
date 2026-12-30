@@ -6,7 +6,10 @@ test.beforeEach(async ({ context }, info) => {
 
 test("渡し直した後も一行の感想は読んだ版に戻り、点数は版ごと", async ({ page }) => {
   await page.goto("/");
-  await page.getByRole("region", { name: "住人の作品" }).getByRole("link", { name: /波打ち際.*筆名乙/ }).click();
+  const book = page.getByRole("region", { name: "住人の作品" }).getByRole("link", { name: /波打ち際.*筆名乙/ });
+  await expect(book).toContainText("あなただけ");
+  await book.click();
+  await expect(page.getByText("あなただけ", { exact: true })).toBeVisible();
   await page.getByRole("link", { name: "読む", exact: true }).click();
   const body = () => page.frames().find(frame => frame.url().startsWith("blob:"))!.locator("body");
   const position = page.getByRole("slider", { name: "読んでいる位置" });
@@ -19,6 +22,16 @@ test("渡し直した後も一行の感想は読んだ版に戻り、点数は�
   await page.getByLabel("自分の感想").fill("波が消すまで。");
   await page.reload();
   await page.getByRole("button", { name: "感想", exact: true }).click();
+  await expect(page.getByLabel("自分の感想")).toHaveValue("波が消すまで。");
+  await expect(page.getByText("作者だけが読めます")).toBeVisible();
+  // Another tab removed the stored draft; reconfirmation must keep the open editor.
+  await page.evaluate(() => {
+    for (const key of Object.keys(localStorage)) if (key.startsWith("bookshelf.draft.")) localStorage.removeItem(key);
+  });
+  expect((await page.request.post("/demo/open")).ok()).toBeTruthy();
+  await page.getByRole("button", { name: "感想を送る" }).click();
+  await expect(page.getByRole("alert")).toContainText("公開範囲");
+  await expect(page.getByText("家の全員が読めます")).toBeVisible();
   await expect(page.getByLabel("自分の感想")).toHaveValue("波が消すまで。");
   const posted = page.waitForResponse(r => r.url().endsWith("/reviews") && r.status() === 201);
   await page.getByRole("button", { name: "感想を送る" }).click();
@@ -45,7 +58,7 @@ test("渡し直した後も一行の感想は読んだ版に戻り、点数は�
 test("古い位置が無効で引用が二か所にあるときは行を推測せず引用を示す", async ({ page }) => {
   const id = "works:a:試作 1.0";
   const response = await page.request.post("/api/works/" + encodeURIComponent(id) + "/reviews", {
-    data: { version: 2, quote: "。", position: "epubcfi(/6/9998!/4/2:0)", body: "二度の句点。" },
+    data: { version: 2, audience: "house", quote: "。", position: "epubcfi(/6/9998!/4/2:0)", body: "二度の句点。" },
   });
   const { id: review } = await response.json();
   await page.goto("/?" + new URLSearchParams({ read: id, version: "2", review }));

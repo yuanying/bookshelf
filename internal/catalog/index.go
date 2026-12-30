@@ -96,10 +96,11 @@ func (idx *Index) GetItem(ctx context.Context, id model.ItemID) (model.Item, err
 	if err != nil {
 		return item, err
 	}
-	if collection == model.CollectionWorks && !idx.Works.CanSee(ctx, id, audience.Content) {
-		return item, fs.ErrNotExist
-	}
 	err = json.Unmarshal(doc, &item)
+	// A newer edition may have opened between reading the row and checking access.
+	if collection == model.CollectionWorks && !idx.Works.CanReadVersion(ctx, id, item.Version) {
+		return model.Item{}, fs.ErrNotExist
+	}
 	return item, err
 }
 

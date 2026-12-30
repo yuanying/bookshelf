@@ -25,15 +25,20 @@ func registerWorkReviews(mux *http.ServeMux, s *reviews.Store) {
 	})
 	mux.HandleFunc("POST "+base+"reviews", func(w http.ResponseWriter, r *http.Request) {
 		var in struct {
-			Version  int    `json:"version"`
-			Body     string `json:"body"`
-			Quote    string `json:"quote"`
-			Position string `json:"position"`
+			Audience model.Audience `json:"audience"`
+			Version  int            `json:"version"`
+			Body     string         `json:"body"`
+			Quote    string         `json:"quote"`
+			Position string         `json:"position"`
 		}
 		if !decodeWorkInput(w, r, &in) {
 			return
 		}
-		result, err := s.AddWorkReview(r.Context(), model.ItemID(r.PathValue("id")), in.Version, in.Body, in.Quote, in.Position)
+		result, err := s.AddWorkReview(r.Context(), model.ItemID(r.PathValue("id")), in.Version, in.Body, in.Quote, in.Position, in.Audience)
+		if err == reviews.ErrAudienceChanged {
+			writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
+			return
+		}
 		if err != nil {
 			respond(w, nil, err)
 			return

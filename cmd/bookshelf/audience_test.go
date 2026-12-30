@@ -39,7 +39,7 @@ func workStores(t *testing.T) (*catalog.Index, *reviews.Store) {
 	for name, query := range map[string]string{
 		index: `INSERT INTO items(id,stamp,doc,collection) VALUES
  ('works:a',1,'{"id":"works:a","collection":"works","title":"hidden","authors":["a"],"files":[{"format":"epub","path":"test.epub"}],"cover":"item/image/cover.svg"}','works'),
- ('works:b',1,'{"id":"works:b","collection":"works","title":"shown","authors":["b"]}','works')`,
+ ('works:b',1,'{"id":"works:b","collection":"works","title":"shown","version":1,"authors":["b"]}','works')`,
 		file: `INSERT INTO reviews VALUES ('works:a','reader','hidden',3),('works:gone','reader','gone',2),('works:b','reader','shown',1)`,
 	} {
 		db, err := sql.Open("sqlite", name)
@@ -58,7 +58,7 @@ func workStores(t *testing.T) (*catalog.Index, *reviews.Store) {
 func visibleWorks(idx *catalog.Index) {
 	idx.Works = audience.Policy{Authors: audience.Authors{"system:serviceaccount:test:a": "a", "system:serviceaccount:test:b": "b"}, Lookup: func(_ context.Context, id model.ItemID) (audience.Work, error) {
 		if id == "works:b" {
-			return audience.Work{Author: "b", State: audience.Published}, nil
+			return audience.Work{Author: "b", State: audience.Published, FirstHouseVersion: 1, OpenedAt: time.Unix(1, 0), Latest: 2}, nil
 		}
 		return audience.Work{Author: "a", State: audience.Withdrawn}, nil
 	}}
@@ -73,6 +73,18 @@ func TestVisibilityPrecedesSearchPagination(t *testing.T) {
 		if err != nil || len(page.Items) != 1 || page.Items[0].ID != "works:b" || page.NextCursor != "" {
 			t.Errorf("query %q: %+v %v", q, page, err)
 		}
+	}
+}
+
+// The catalog row may have been read immediately before the new handoff.
+func TestOpeningANewEditionDoesNotExposeOlderCatalogMetadata(t *testing.T) {
+	idx, _ := workStores(t)
+	visibleWorks(idx)
+	idx.Works.Lookup = func(context.Context, model.ItemID) (audience.Work, error) {
+		return audience.Work{Author: "b", State: audience.Published, FirstHouseVersion: 2, Latest: 2, OpenedAt: time.Unix(1, 0)}, nil
+	}
+	if item, err := idx.GetItem(workReader(t, "reader"), "works:b"); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("old edition: %+v, %v", item, err)
 	}
 }
 

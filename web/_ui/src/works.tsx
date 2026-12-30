@@ -1,13 +1,15 @@
 import { useLayoutEffect, useState } from "preact/hooks";
 import * as v from "valibot";
-import { formatDate, message, request, useRequest } from "./api";
+import { AudienceChanged, audience, formatDate, load, message, request, useRequest } from "./api";
 import { drafts } from "./library";
+import { Audience } from "./parts";
 import { href } from "./router";
 
 const editions = v.array(v.object({ version: v.number(), published_at: v.string() }));
 export const feedback = v.object({
+  first_house_version: v.optional(v.number()),
   reviews: v.array(v.object({
-    id: v.string(), version: v.number(), body: v.string(), updated_at: v.string(),
+    id: v.string(), audience, version: v.number(), body: v.string(), updated_at: v.string(),
     quote: v.optional(v.string()), position: v.optional(v.string()), version_missing: v.optional(v.boolean()),
     reply: v.optional(v.object({ body: v.string(), updated_at: v.string() })),
   })),
@@ -58,7 +60,8 @@ function readDraft(key: string, body = ""): Draft {
   catch { return { body }; }
 }
 
-function Editor({ id, version, entry, passage, consumed, done, cancel }: {
+function Editor({ id, version, entry, passage, consumed, done, cancel, scope, changed }: {
+  scope: Entry["audience"]; changed?: () => Promise<void>;
   id: string; version: number; entry?: Entry; passage?: Passage; consumed?: () => void;
   done: (body: string, created?: Entry) => void; cancel?: () => void;
 }) {
@@ -83,15 +86,23 @@ function Editor({ id, version, entry, passage, consumed, done, cancel }: {
       let created: Entry | undefined;
       if (entry) await send(url + "/" + encodeURIComponent(entry.id), "PUT", { body: draft.body });
       else {
-        const response = await send(url, "POST", { ...draft, version });
+        const response = await send(url, "POST", { ...draft, version, audience: scope });
         created = v.parse(feedback.entries.reviews.item, await response.json());
       }
       write({ body: "" });
       done(draft.body, created);
-    } catch (e) { setError(message(e)); }
+    } catch (e) {
+      if (e instanceof AudienceChanged && changed) {
+        try {
+          await changed();
+          setError("公開範囲が変わりました。下書きと読める相手を確認して、もう一度送ってください。");
+        } catch (error) { setError(message(error)); }
+      } else setError(message(e));
+    }
     finally { setBusy(false); }
   }
   return <form className="review-editor" onSubmit={event => { event.preventDefault(); void save(); }}>
+    <strong>{scope === "house" ? "家の全員が読めます" : "作者だけが読めます"}</strong>
     {!entry && <p className="quiet">第{version}版への感想です。下書きはこのブラウザに残ります。</p>}
     {draft.quote && <blockquote className="prose">{draft.quote} <button type="button" className="button small" disabled={busy}
       onClick={() => write({ body: draft.body })}>引用を外す</button></blockquote>}
@@ -111,13 +122,20 @@ export function WorkReviews(props: Props) {
   const url = workURL(props.id);
   const list = useRequest(props.panel ? null : url + "/versions", editions);
   const result = useRequest(url + "/reviews", feedback);
+  // Keep the editor mounted, including when local storage isn't available.
+  const [updated, setUpdated] = useState<{ id: string; first?: number }>();
+  async function refreshScope() {
+    const current = await load(url + "/reviews", feedback);
+    setUpdated({ id: props.id, first: current.first_house_version });
+  }
   if (result.kind === "error") return <p role="alert">{result.message}</p>;
   if (result.kind !== "ready") return <p role="status">感想を読み込んでいます…</p>;
   const data = result.data;
+  const first = updated?.id === props.id ? updated.first : data.first_house_version;
   return <>
     {list.kind === "error" && <p role="alert">{list.message}</p>}
     <section className="reviews">
-      {!props.panel && <h2 className="section-title">版と点数</h2>}
+      {!props.panel && <h2 className="section-title">版と点数 <Audience scope={first ? "house" : "owner"} /></h2>}
       {(props.panel ? [{ version: props.version, published_at: "" }] : list.kind === "ready" ? list.data : []).map(({ version, published_at }) =>
         <div className="row edition" key={version}>
           {published_at && <><a href={href.edition(props.id, version)}>第{version}版を読む</a>
@@ -125,11 +143,14 @@ export function WorkReviews(props: Props) {
           <Score id={props.id} version={version} initial={data.scores?.find(s => s.version === version)?.score} />
         </div>)}
     </section>
-    <Comments {...props} initial={data.reviews} />
+    <Comments {...props} initial={data.reviews} changed={refreshScope}
+      scope={first && props.version >= first ? "house" : "owner"} />
   </>;
 }
 
-function Comments({ id, version, panel, passage, consumed, initial }: Props & { initial: Entry[] }) {
+function Comments({ id, version, panel, passage, consumed, initial, scope, changed }: Props & {
+  initial: Entry[]; scope: Entry["audience"]; changed: () => Promise<void>;
+}) {
   const [entries, setEntries] = useState(initial);
   const [editing, edit] = useState("");
   const [error, setError] = useState("");
@@ -143,18 +164,19 @@ function Comments({ id, version, panel, passage, consumed, initial }: Props & { 
   }
   return <section className="reviews" aria-label="作品の感想">
     {!panel && <h2 className="section-title">感想 <span className="count">{entries.length}</span></h2>}
-    <Editor id={id} version={version} passage={passage} consumed={consumed}
+    <Editor id={id} version={version} scope={scope} changed={changed} passage={passage} consumed={consumed}
       done={(_, created) => { if (created) setEntries(all => [created, ...all]); }} />
     {error && <p role="alert">{error}</p>}
     {entries.map(entry => <article key={entry.id} className="review mine">
       <header className="row">
         <strong>第{entry.version}版</strong>
+        {entry.audience === "owner" && <span className="tag">作者だけが読めます</span>}
         <time className="quiet" dateTime={entry.updated_at}>{formatDate(entry.updated_at)}</time>
         {entry.version_missing ? <span>この版は開けません</span> : <a href={href.edition(id, entry.version, entry.quote ? entry.id : undefined)}>
           {entry.quote ? "引用した行へ" : "この版を読む"}</a>}
       </header>
       {entry.quote && <blockquote className="prose">{entry.quote}</blockquote>}
-      {editing === entry.id ? <Editor id={id} version={entry.version} entry={entry} cancel={() => edit("")} done={body => {
+      {editing === entry.id ? <Editor id={id} version={entry.version} entry={entry} scope={entry.audience} cancel={() => edit("")} done={body => {
         setEntries(all => [{ ...entry, body, updated_at: new Date().toISOString() }, ...all.filter(e => e.id !== entry.id)]);
         edit("");
       }} /> : <>

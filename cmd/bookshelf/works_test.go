@@ -24,6 +24,7 @@ import (
 	"github.com/yuanying/bookshelf/internal/catalog"
 	"github.com/yuanying/bookshelf/internal/model"
 	"github.com/yuanying/bookshelf/internal/reviews"
+	"github.com/yuanying/bookshelf/internal/works"
 )
 
 const testFolder = "試作 1.0"
@@ -34,6 +35,7 @@ type workSite struct {
 	t         *testing.T
 	index     *catalog.Index
 	store     *reviews.Store
+	shelf     *works.Shelf
 	root      string
 	handler   http.Handler
 	server    *httptest.Server
@@ -70,7 +72,7 @@ func startWorkSite(t *testing.T) *workSite {
 	h := shelfHandler(idx, store, p, "https://books.example/files", nil, shelf)
 	server := httptest.NewServer(h)
 	t.Cleanup(server.Close)
-	return &workSite{t, idx, store, root, h, server, func(name string) string {
+	return &workSite{t, idx, store, shelf, root, h, server, func(name string) string {
 		sub := sa + name
 		if name == "owner" {
 			sub = "github:owner"
@@ -144,7 +146,7 @@ func (s *workSite) tool(author, name, args string) string {
 
 func (s *workSite) publish(author, commit string) {
 	s.t.Helper()
-	out := s.tool(author, "publish_work", fmt.Sprintf(`{"work":%q,"commit":%q}`, testFolder, commit))
+	out := s.tool(author, "publish_work", fmt.Sprintf(`{"work":%q,"commit":%q,"audience":"house"}`, testFolder, commit))
 	if !strings.Contains(out, `"version":`) {
 		s.t.Fatal(out)
 	}
@@ -160,7 +162,7 @@ func TestGitRejectsUnmappedSubjectsBeforeLookingUpTheRepository(t *testing.T) {
 func TestPublishedTitleAndReviewCountReachTheAuthorForAcknowledgement(t *testing.T) {
 	s := startWorkSite(t)
 	s.publish("a", s.push("a", t.TempDir(), firstDraft))
-	s.request("owner", "POST", "/api/works/works:a:"+url.PathEscape(testFolder)+"/reviews", `{"version":1,"body":"ひとこと"}`, 201)
+	s.request("owner", "POST", "/api/works/works:a:"+url.PathEscape(testFolder)+"/reviews", `{"version":1,"audience":"house","body":"ひとこと"}`, 201)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	r := httptest.NewRequestWithContext(ctx, "GET", "/notices/stream", nil)
@@ -256,7 +258,7 @@ func TestPublicationReportsSourceLinesBeforeChangingVisibility(t *testing.T) {
 	s := startWorkSite(t)
 	dir := t.TempDir()
 	bad := s.push("a", dir, "---\ntitle: 試作\n---\n![海](missing.png)")
-	out := s.tool("a", "publish_work", fmt.Sprintf(`{"work":%q,"commit":%q}`, testFolder, bad))
+	out := s.tool("a", "publish_work", fmt.Sprintf(`{"work":%q,"commit":%q,"audience":"house"}`, testFolder, bad))
 	if !strings.Contains(out, "本文.md:4") {
 		t.Fatal(out)
 	}
@@ -266,8 +268,99 @@ func TestPublicationReportsSourceLinesBeforeChangingVisibility(t *testing.T) {
 	}
 	s.request("owner", "GET", "/files/items/works:a:"+url.PathEscape(testFolder)+".epub", "", 404)
 	good := s.push("a", dir, firstDraft+"\n**字**")
-	out = s.tool("a", "publish_work", fmt.Sprintf(`{"work":%q,"commit":%q}`, testFolder, good))
+	out = s.tool("a", "publish_work", fmt.Sprintf(`{"work":%q,"commit":%q,"audience":"house"}`, testFolder, good))
 	if !strings.Contains(out, "本文.md:11") || !strings.Contains(out, `"version":1`) {
+		t.Fatal(out)
+	}
+}
+
+func TestOpeningOnlyExposesLatestEditionAndSubsequentFeedback(t *testing.T) {
+	s := startWorkSite(t)
+	dir := t.TempDir()
+	id := "works:a:" + testFolder
+	file := "/files/items/" + url.PathEscape(id)
+	path := "/api/works/" + url.PathEscape(id) + "/reviews"
+	work := fmt.Sprintf(`{"work":%q}`, testFolder)
+	item := fmt.Sprintf(`{"item_id":%q}`, id)
+	first := s.push("a", dir, firstDraft)
+	missing := s.tool("a", "publish_work", fmt.Sprintf(`{"work":%q,"commit":%q}`, testFolder, first))
+	if !strings.Contains(missing, "owner") || !strings.Contains(missing, "house") {
+		t.Fatal(missing)
+	}
+	publish := func(commit, scope string) string {
+		return s.tool("a", "publish_work", fmt.Sprintf(`{"work":%q,"commit":%q,"audience":%q}`, testFolder, commit, scope))
+	}
+	if out := publish(first, "owner"); !strings.Contains(out, `"version":1`) {
+		t.Fatal(out)
+	}
+	second := s.push("a", dir, strings.Replace(firstDraft, "空の瓶", "波紋", 1))
+	if out := publish(second, "owner"); !strings.Contains(out, `"version":2`) {
+		t.Fatal(out)
+	}
+	for _, who := range []string{"b", "other"} {
+		s.request(who, "GET", file+".epub", "", 404)
+		if out := s.tool(who, "search", `{"collection":"works"}`); strings.Contains(out, "波紋") {
+			t.Fatal(out)
+		}
+	}
+	var old model.WorkReview
+	res := s.request("owner", "POST", path, `{"version":2,"audience":"owner","body":"赤入れ"}`, 201)
+	if err := json.Unmarshal(res.Body.Bytes(), &old); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if out := s.tool("a", "open_work", work); !strings.Contains(out, `"version":2`) {
+			t.Fatal(out)
+		}
+	}
+	if out := s.tool("a", "list_works", "{}"); !strings.Contains(out, `"first_house_version":2`) || !strings.Contains(out, `"audience":"house"`) {
+		t.Fatal(out)
+	}
+	editions, err := s.shelf.Editions(workReader(t, "other"), model.ItemID(id))
+	if err != nil || len(editions) != 1 || editions[0].Number != 2 {
+		t.Fatal(editions, err)
+	}
+	s.request("other", "GET", file+".epub?version=2", "", 200)
+	for _, suffix := range []string{".txt", ".epub", "/images/1", "/cover"} {
+		s.request("other", "GET", file+suffix+"?version=1", "", 404)
+	}
+	s.request("owner", "GET", file+".epub?version=1", "", 200)
+	s.request("owner", "POST", path, `{"version":2,"audience":"owner","body":"未送信"}`, 409)
+	s.request("owner", "POST", path, `{"version":1,"audience":"owner","body":"旧版のみ"}`, 201)
+	s.request("owner", "POST", path, `{"version":2,"audience":"house","body":"みんなへ"}`, 201)
+	s.request("owner", "PUT", path+"/"+old.ID, `{"body":"修正済み"}`, 204)
+	reply := s.tool("a", "reply_review", fmt.Sprintf(`{"item_id":%q,"review_id":%q,"body":"お返事"}`, id, old.ID))
+	if !strings.Contains(reply, `"audience":"owner"`) {
+		t.Fatal(reply)
+	}
+	if out := s.tool("a", "list_work_reviews", item); !strings.Contains(out, "修正済み") || !strings.Contains(out, "お返事") || strings.Contains(out, "未送信") {
+		t.Fatal(out)
+	}
+	for _, who := range []string{"other", "b"} {
+		for _, out := range []string{s.tool(who, "list_work_reviews", item), s.tool(who, "list_reviews", item), s.tool(who, "list_reviews", `{"writer_id":"yuanying"}`)} {
+			if !strings.Contains(out, "みんなへ") || strings.Contains(out, "旧版のみ") || strings.Contains(out, "修正済み") || strings.Contains(out, "お返事") {
+				t.Fatal(out)
+			}
+		}
+	}
+	recent, err := s.store.Recent(workReader(t, "other"), 1)
+	if err != nil || len(recent) != 1 || recent[0].Body != "みんなへ" {
+		t.Fatal(recent, err)
+	}
+	third := s.push("a", dir, firstDraft+"\n追記")
+	if out := publish(third, "owner"); !strings.Contains(out, "戻せません") {
+		t.Fatal(out)
+	}
+	if out := publish(third, "house"); !strings.Contains(out, `"version":3`) {
+		t.Fatal(out)
+	}
+	s.tool("a", "withdraw_work", work)
+	s.request("other", "GET", file+".txt", "", 404)
+	s.tool("a", "republish_work", work)
+	s.request("other", "GET", file+".txt?version=1", "", 404)
+	s.request("other", "GET", file+".txt?version=2", "", 200)
+	s.request("other", "GET", file+".txt?version=3", "", 200)
+	if out := s.tool("other", "list_work_reviews", item); !strings.Contains(out, "みんなへ") || strings.Contains(out, "修正済み") {
 		t.Fatal(out)
 	}
 }
@@ -313,11 +406,11 @@ func TestResidentsReadPublishedWorksAndRepliesButNotScores(t *testing.T) {
 	s.request("other", "GET", "/files/previews/"+commit+"/"+url.PathEscape(testFolder)+".html", "", 404)
 	s.publish("a", commit)
 	var review model.WorkReview
-	w := s.request("owner", "POST", path+"/reviews", `{"version":1,"quote":"白波が 立つ。","position":"p","body":"よかった"}`, 201)
+	w := s.request("owner", "POST", path+"/reviews", `{"version":1,"audience":"house","quote":"白波が 立つ。","position":"p","body":"よかった"}`, 201)
 	if err := json.Unmarshal(w.Body.Bytes(), &review); err != nil {
 		t.Fatal(err)
 	}
-	s.request("owner", "POST", path+"/reviews", `{"version":1,"quote":"裏の筋書き","position":"p","body":"感想"}`, 404)
+	s.request("owner", "POST", path+"/reviews", `{"version":1,"audience":"house","quote":"裏の筋書き","position":"p","body":"感想"}`, 404)
 	s.request("owner", "PUT", path+"/scores/1", `{"score":73}`, 204)
 	s.tool("a", "reply_review", fmt.Sprintf(`{"item_id":%q,"review_id":%q,"body":"ありがとう"}`, id, review.ID))
 	args := fmt.Sprintf(`{"item_id":%q}`, id)
@@ -350,7 +443,7 @@ func TestOneUnreadableWorkDoesNotHideAnotherHandoff(t *testing.T) {
 	}
 	commit := s.push("a", dir, firstDraft)
 	s.publish("a", commit)
-	out := s.tool("a", "publish_work", fmt.Sprintf(`{"work":"other","commit":%q}`, commit))
+	out := s.tool("a", "publish_work", fmt.Sprintf(`{"work":"other","commit":%q,"audience":"house"}`, commit))
 	if !strings.Contains(out, `"version":1`) {
 		t.Fatal(out)
 	}

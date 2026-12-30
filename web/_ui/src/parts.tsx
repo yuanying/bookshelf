@@ -53,6 +53,10 @@ function open(book: Hit, search?: string) {
   return book.collection === "yukkuri" ? storyHref(book.id, search) : href.item(book.id);
 }
 
+export function Audience({ scope }: { scope: Hit["audience"] }) {
+  return scope ? <span className="tag">{scope === "house" ? "家の全員" : "あなただけ"}</span> : null;
+}
+
 export function BookTile({ book, reading, children, search }: { book: Hit; search?: string; reading?: Reading; children?: ComponentChildren }) {
   return (
     <a className="tile" href={open(book, search)}>
@@ -60,6 +64,7 @@ export function BookTile({ book, reading, children, search }: { book: Hit; searc
       <span className="tile-text">
         <strong className="tile-title">{plainTitle(book.title, book.collection)}</strong>
         <span className="tile-author">{book.authors?.join("、")}</span>
+        <Audience scope={book.audience} />
         {book.collection === "works" && book.date && <time className="quiet" dateTime={book.date}>{formatDate(book.date)}</time>}
         {children}
         <Rating value={book.rating} />
@@ -75,7 +80,7 @@ export function BookRow({ book, reading, search }: { book: Hit; reading?: Readin
       {book.collection !== "yukkuri" && <span className="row-cover"><Cover book={book} width={160} /></span>}
       <span className="row-main">
         <strong className="tile-title">{plainTitle(book.title, book.collection)}</strong>
-        <span className="row-tags">{book.collection !== "works" && book.tags?.slice(0, 4).map(tag => <span className="tag" key={tag}>{tag}</span>)}</span>
+        <span className="row-tags"><Audience scope={book.audience} />{book.collection !== "works" && book.tags?.slice(0, 4).map(tag => <span className="tag" key={tag}>{tag}</span>)}</span>
       </span>
       <span className="row-author">{book.authors?.join("、") || (book.collection === "yukkuri" ? "匿名" : "")}</span>
       <span className="row-kind">{collectionNames[book.collection]}</span>

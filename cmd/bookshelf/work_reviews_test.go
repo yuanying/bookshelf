@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/yuanying/bookshelf/internal/audience"
 	"github.com/yuanying/bookshelf/internal/model"
@@ -24,7 +25,7 @@ func TestWorkWritesRequireDeliveredVersionAndBodyQuote(t *testing.T) {
 	idx, s := workStores(t)
 	visibleWorks(idx)
 	ctx := workReader(t, audience.Owner)
-	if _, err := s.AddWorkReview(ctx, "works:b", 1, "ok", "", ""); !errors.Is(err, fs.ErrNotExist) {
+	if _, err := s.AddWorkReview(ctx, "works:b", 1, "ok", "", "", "house"); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatal(err)
 	}
 	s.CheckVersion = func(_ context.Context, _ model.ItemID, v int, q string) bool { return v == 1 && q != "note" }
@@ -32,7 +33,7 @@ func TestWorkWritesRequireDeliveredVersionAndBodyQuote(t *testing.T) {
 		v          int
 		quote, pos string
 	}{{2, "", ""}, {1, "note", "p"}, {1, "line", ""}, {1, "", "p"}} {
-		if _, err := s.AddWorkReview(ctx, "works:b", input.v, "ok", input.quote, input.pos); err == nil {
+		if _, err := s.AddWorkReview(ctx, "works:b", input.v, "ok", input.quote, input.pos, "house"); err == nil {
 			t.Errorf("accepted %+v", input)
 		}
 	}
@@ -57,12 +58,12 @@ func TestWorkReviewAPIKeepsIndependentCommentsOnReadVersion(t *testing.T) {
 		}
 		return w.Body.String()
 	}
-	first := request("POST", "reviews", `{"version":1,"quote":"line","position":"cfi","body":"one"}`, 201)
+	first := request("POST", "reviews", `{"version":1,"audience":"house","quote":"line","position":"cfi","body":"one"}`, 201)
 	var r model.WorkReview
 	if err := json.Unmarshal([]byte(first), &r); err != nil || r.ID == "" {
 		t.Fatal(first)
 	}
-	request("POST", "reviews", `{"version":1,"body":"two"}`, 201)
+	request("POST", "reviews", `{"version":1,"audience":"house","body":"two"}`, 201)
 	request("PUT", "reviews/"+r.ID, `{"version":2,"body":"move"}`, 400)
 	request("PUT", "reviews/"+r.ID, `{"body":"edit"}`, 204)
 	got := request("GET", "reviews", "", 200)
@@ -71,7 +72,7 @@ func TestWorkReviewAPIKeepsIndependentCommentsOnReadVersion(t *testing.T) {
 			t.Fatal(got)
 		}
 	}
-	if err := s.Reply(workReader(t, "b"), "works:b", r.ID, "answer"); err != nil {
+	if _, err := s.Reply(workReader(t, "b"), "works:b", r.ID, "answer"); err != nil {
 		t.Fatal(err)
 	}
 	request("DELETE", "reviews/"+r.ID, "", 204)
@@ -121,7 +122,7 @@ func TestMissingVersionRetainsQuoteWithoutMovingIt(t *testing.T) {
 	visibleWorks(idx)
 	s.CheckVersion = func(context.Context, model.ItemID, int, string) bool { return true }
 	owner := workReader(t, audience.Owner)
-	if _, err := s.AddWorkReview(owner, "works:b", 1, "one", "line", "p"); err != nil {
+	if _, err := s.AddWorkReview(owner, "works:b", 1, "one", "line", "p", "house"); err != nil {
 		t.Fatal(err)
 	}
 	s.CheckVersion = func(_ context.Context, _ model.ItemID, v int, _ string) bool { return v == 2 }
@@ -140,7 +141,7 @@ func TestOwnerCanDeleteButNotEditReviewOfMissingVersion(t *testing.T) {
 	visibleWorks(idx)
 	owner := workReader(t, audience.Owner)
 	s.CheckVersion = func(context.Context, model.ItemID, int, string) bool { return true }
-	r, err := s.AddWorkReview(owner, "works:b", 2, "comment", "", "")
+	r, err := s.AddWorkReview(owner, "works:b", 2, "comment", "", "", "house")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -161,12 +162,12 @@ func TestAuthorCannotChangeOwnersFeedback(t *testing.T) {
 	idx, s := workStores(t)
 	visibleWorks(idx)
 	s.CheckVersion = func(context.Context, model.ItemID, int, string) bool { return true }
-	r, err := s.AddWorkReview(workReader(t, audience.Owner), "works:b", 1, "one", "", "")
+	r, err := s.AddWorkReview(workReader(t, audience.Owner), "works:b", 1, "one", "", "", "house")
 	if err != nil {
 		t.Fatal(err)
 	}
 	author := workReader(t, "b")
-	_, add := s.AddWorkReview(author, "works:b", 1, "other", "", "")
+	_, add := s.AddWorkReview(author, "works:b", 1, "other", "", "", "house")
 	n := 1
 	for _, err := range []error{add, s.EditWorkReview(author, "works:b", r.ID, "edit"), s.DeleteWorkReview(author, "works:b", r.ID), s.SetScore(author, "works:b", 1, &n)} {
 		if !errors.Is(err, fs.ErrNotExist) {
@@ -182,13 +183,13 @@ func TestPublishedWorkToolsSeparateRepliesAndScores(t *testing.T) {
 	idx.Works.Lookup = func(_ context.Context, id model.ItemID) (audience.Work, error) {
 		switch id {
 		case "works:a":
-			return audience.Work{Author: "a", State: state}, nil
+			return audience.Work{Author: "a", State: state, FirstHouseVersion: 1, OpenedAt: time.Unix(1, 0), Latest: 1}, nil
 		}
 		return audience.Work{}, fs.ErrNotExist
 	}
 	s.CheckVersion = func(context.Context, model.ItemID, int, string) bool { return true }
 	owner := workReader(t, audience.Owner)
-	r, err := s.AddWorkReview(owner, "works:a", 1, "comment", "", "")
+	r, err := s.AddWorkReview(owner, "works:a", 1, "comment", "", "", "house")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -250,7 +251,7 @@ func TestCommonListsHideWithdrawnReviewEvenWithoutIndexEntry(t *testing.T) {
 	}
 	s.CheckVersion = func(context.Context, model.ItemID, int, string) bool { return true }
 	owner := workReader(t, audience.Owner)
-	if _, err := s.AddWorkReview(owner, "works:gone", 1, "comment", "", ""); err != nil {
+	if _, err := s.AddWorkReview(owner, "works:gone", 1, "comment", "", "", "owner"); err != nil {
 		t.Fatal(err)
 	}
 	state = audience.Withdrawn

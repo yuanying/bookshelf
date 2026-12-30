@@ -22,6 +22,7 @@ CREATE TABLE IF NOT EXISTS work_reviews (
  quote TEXT NOT NULL,
  position TEXT NOT NULL,
  body TEXT NOT NULL,
+ created_ns INTEGER NOT NULL,
  updated_ns INTEGER NOT NULL,
  reply TEXT,
  replied_ns INTEGER
@@ -37,30 +38,45 @@ CREATE TABLE IF NOT EXISTS work_scores (
 
 const MaxReplyBytes = 4096
 
+var ErrAudienceChanged = errors.New("公開範囲が変わりました。もう一度確認してください")
+
 type WorkFeedback struct {
-	Reviews []model.WorkReview `json:"reviews"`
-	Scores  []model.WorkScore  `json:"scores,omitempty"`
+	FirstHouseVersion int                `json:"first_house_version,omitempty"`
+	Reviews           []model.WorkReview `json:"reviews"`
+	Scores            []model.WorkScore  `json:"scores,omitempty"`
 }
 
 func (s *Store) WorkReviews(ctx context.Context, id model.ItemID) (WorkFeedback, error) {
 	if !id.IsWork() || !s.index.Works.CanSee(ctx, id, audience.Content) {
 		return WorkFeedback{}, fs.ErrNotExist
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT id,version,quote,position,body,updated_ns,reply,replied_ns
+	rows, err := s.db.QueryContext(ctx, `SELECT id,version,quote,position,body,created_ns,updated_ns,reply,replied_ns
  FROM work_reviews WHERE item_id=? ORDER BY updated_ns DESC,id`, id)
 	if err != nil {
 		return WorkFeedback{}, err
 	}
 	defer func() { _ = rows.Close() }()
 	out := WorkFeedback{Reviews: []model.WorkReview{}}
+	if audience.Viewer(ctx) == audience.Owner {
+		work, err := s.index.Works.Lookup(ctx, id)
+		if err != nil {
+			return WorkFeedback{}, fs.ErrNotExist
+		}
+		out.FirstHouseVersion = work.FirstHouseVersion
+	}
 	for rows.Next() {
 		r := model.WorkReview{ItemID: id}
-		var ns int64
+		var ns, created int64
 		var reply sql.NullString
 		var replied sql.NullInt64
-		if err := rows.Scan(&r.ID, &r.Version, &r.Quote, &r.Position, &r.Body, &ns, &reply, &replied); err != nil {
+		if err := rows.Scan(&r.ID, &r.Version, &r.Quote, &r.Position, &r.Body, &created, &ns, &reply, &replied); err != nil {
 			return WorkFeedback{}, err
 		}
+		scope, ok := s.index.Works.Review(ctx, id, r.Version, time.Unix(0, created))
+		if !ok {
+			continue
+		}
+		r.Audience = scope
 		r.UpdatedAt = time.Unix(0, ns).UTC()
 		if reply.Valid {
 			r.Reply = &model.Reply{Body: reply.String, UpdatedAt: time.Unix(0, replied.Int64).UTC()}
@@ -113,7 +129,7 @@ func validText(text string, max int) bool {
 	return len(text) <= max && utf8.ValidString(text) && strings.TrimSpace(text) != ""
 }
 
-func (s *Store) AddWorkReview(ctx context.Context, id model.ItemID, v int, body, quote, pos string) (model.WorkReview, error) {
+func (s *Store) AddWorkReview(ctx context.Context, id model.ItemID, v int, body, quote, pos string, expected model.Audience) (model.WorkReview, error) {
 	if !s.owner(ctx, id, audience.Content) {
 		return model.WorkReview{}, fs.ErrNotExist
 	}
@@ -123,24 +139,46 @@ func (s *Store) AddWorkReview(ctx context.Context, id model.ItemID, v int, body,
 	if !s.delivered(ctx, id, v, quote) {
 		return model.WorkReview{}, fs.ErrNotExist
 	}
-	r := model.WorkReview{ID: rand.Text(), ItemID: id, Version: v, Body: body, Quote: quote, Position: pos, UpdatedAt: time.Now().UTC()}
-	err := s.changeWork(ctx, id, r.ID, 0, `INSERT INTO work_reviews(id,item_id,version,quote,position,body,updated_ns) VALUES(?,?,?,?,?,?,?)`, r.ID, id, v, quote, pos, body, r.UpdatedAt.UnixNano())
+	if expected != model.House && expected != model.OwnerOnly {
+		return model.WorkReview{}, ErrInvalidBody
+	}
+	// Rendering a quote may trigger a rescan. Only lock after that check.
+	if s.LockPublication != nil {
+		work, err := s.index.Works.Lookup(ctx, id)
+		if err != nil {
+			return model.WorkReview{}, fs.ErrNotExist
+		}
+		unlock := s.LockPublication(work.Author)
+		defer unlock()
+	}
+	work, err := s.index.Works.Lookup(ctx, id)
+	if err != nil || work.State != audience.Published {
+		return model.WorkReview{}, fs.ErrNotExist
+	}
+	now := time.Now().UTC()
+	if work.ReviewScope(v, now) != expected {
+		return model.WorkReview{}, ErrAudienceChanged
+	}
+	r := model.WorkReview{ID: rand.Text(), ItemID: id, Version: v, Audience: expected, Body: body, Quote: quote, Position: pos, UpdatedAt: now}
+	err = s.changeWork(ctx, id, r.ID, 0, `INSERT INTO work_reviews(id,item_id,version,quote,position,body,created_ns,updated_ns) VALUES(?,?,?,?,?,?,?,?)`, r.ID, id, v, quote, pos, body, now.UnixNano(), now.UnixNano())
 	return r, err
 }
 
-func (s *Store) checkReview(ctx context.Context, id model.ItemID, rid string) error {
+func (s *Store) checkReview(ctx context.Context, id model.ItemID, rid string) (model.Audience, error) {
 	var v int
-	err := s.db.QueryRowContext(ctx, `SELECT version FROM work_reviews WHERE item_id=? AND id=?`, id, rid).Scan(&v)
+	var created int64
+	err := s.db.QueryRowContext(ctx, `SELECT version,created_ns FROM work_reviews WHERE item_id=? AND id=?`, id, rid).Scan(&v, &created)
 	if errors.Is(err, sql.ErrNoRows) {
-		return fs.ErrNotExist
+		return "", fs.ErrNotExist
 	}
 	if err != nil {
-		return err
+		return "", err
 	}
-	if !s.delivered(ctx, id, v, "") {
-		return fs.ErrNotExist
+	scope, ok := s.index.Works.Review(ctx, id, v, time.Unix(0, created))
+	if !ok || !s.delivered(ctx, id, v, "") {
+		return "", fs.ErrNotExist
 	}
-	return nil
+	return scope, nil
 }
 
 func (s *Store) EditWorkReview(ctx context.Context, id model.ItemID, rid, body string) error {
@@ -150,7 +188,7 @@ func (s *Store) EditWorkReview(ctx context.Context, id model.ItemID, rid, body s
 	if !validText(body, MaxBodyBytes) {
 		return ErrInvalidBody
 	}
-	if err := s.checkReview(ctx, id, rid); err != nil {
+	if _, err := s.checkReview(ctx, id, rid); err != nil {
 		return err
 	}
 	return s.changeWork(ctx, id, rid, 0, `UPDATE work_reviews SET body=?,updated_ns=? WHERE item_id=? AND id=?`, body, time.Now().UnixNano(), id, rid)
@@ -170,25 +208,26 @@ func (s *Store) DeleteWorkReview(ctx context.Context, id model.ItemID, rid strin
 }
 
 // Reply replaces the author's single reply. An empty string removes it.
-func (s *Store) Reply(ctx context.Context, id model.ItemID, rid, body string) error {
+func (s *Store) Reply(ctx context.Context, id model.ItemID, rid, body string) (model.Audience, error) {
 	if !id.IsWork() || !s.index.Works.CanSee(ctx, id, audience.Content) {
-		return fs.ErrNotExist
+		return "", fs.ErrNotExist
 	}
 	w, err := s.index.Works.Lookup(ctx, id)
 	if err != nil || Writer(ctx) != w.Author || audience.Viewer(ctx) != w.Author {
-		return fs.ErrNotExist
+		return "", fs.ErrNotExist
 	}
-	if err := s.checkReview(ctx, id, rid); err != nil {
-		return err
+	scope, err := s.checkReview(ctx, id, rid)
+	if err != nil {
+		return "", err
 	}
 	var reply, ns any
 	if body != "" {
 		if !validText(body, MaxReplyBytes) {
-			return ErrInvalidBody
+			return "", ErrInvalidBody
 		}
 		reply, ns = body, time.Now().UnixNano()
 	}
-	return requireReview(s.db.ExecContext(ctx, `UPDATE work_reviews SET reply=?,replied_ns=? WHERE item_id=? AND id=?`, reply, ns, id, rid))
+	return scope, requireReview(s.db.ExecContext(ctx, `UPDATE work_reviews SET reply=?,replied_ns=? WHERE item_id=? AND id=?`, reply, ns, id, rid))
 }
 
 func requireReview(res sql.Result, err error) error {
