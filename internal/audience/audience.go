@@ -6,6 +6,7 @@ import (
 	"errors"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/yuanying/bookshelf/internal/model"
 )
@@ -33,6 +34,18 @@ func ParseAuthors(mapping, relay string) (Authors, error) {
 		authors[sub] = id
 	}
 	return authors, nil
+}
+
+// FileViewer identifies a resident admitted to /files/ by gated. An unmapped
+// ServiceAccount stays in its own namespace, never an author ID.
+func (a Authors) FileViewer(subject, relay string) model.WriterID {
+	if subject == relay || !serviceAccount.MatchString(subject) {
+		return ""
+	}
+	if author := a[subject]; author != "" {
+		return author
+	}
+	return model.WriterID(subject)
 }
 
 func (a Authors) includes(id model.WriterID) bool {
@@ -74,21 +87,39 @@ const (
 )
 
 type Work struct {
-	Author model.WriterID
-	State  State
+	Latest            int
+	FirstHouseVersion int
+	OpenedAt          time.Time
+	Author            model.WriterID
+	State             State
+}
+
+// Scope returns the readers of an edition, independent of withdrawal.
+func (w Work) Scope(version int) model.Audience {
+	if w.FirstHouseVersion > 0 && version >= w.FirstHouseVersion && version <= w.Latest && !w.OpenedAt.IsZero() {
+		return model.House
+	}
+	return model.OwnerOnly
+}
+
+// ReviewScope never widens an existing review, even when edited or answered.
+func (w Work) ReviewScope(version int, created time.Time) model.Audience {
+	if created.After(w.OpenedAt) {
+		return w.Scope(version)
+	}
+	return model.OwnerOnly
 }
 
 // Policy consults the authoritative records, never a decision stored in the index.
 type Policy struct {
 	Authors Authors
 	Lookup  func(context.Context, model.ItemID) (Work, error)
-	Shared  func(context.Context, model.ItemID, model.WriterID) (bool, error)
 }
 
 // CanPreview checks an author's private namespace before opening a commit.
 // Drafts have no handoff and thus no entry in Lookup.
 func (p Policy) CanPreview(ctx context.Context, author model.WriterID) bool {
-	return p.canSeeWork(ctx, "", Preview, Work{Author: author, State: Draft}, Viewer(ctx))
+	return p.canSeeWork(Preview, Work{Author: author, State: Draft}, Viewer(ctx), model.OwnerOnly)
 }
 
 func (p Policy) CanSee(ctx context.Context, id model.ItemID, target Target) bool {
@@ -96,22 +127,39 @@ func (p Policy) CanSee(ctx context.Context, id model.ItemID, target Target) bool
 	return err == nil && allowed
 }
 
+func (p Policy) CanReadVersion(ctx context.Context, id model.ItemID, version int) bool {
+	w, err := p.resolve(ctx, id)
+	return err == nil && p.canSeeWork(Content, w, Viewer(ctx), w.Scope(version))
+}
+
+func (p Policy) Review(ctx context.Context, id model.ItemID, version int, created time.Time) (model.Audience, bool) {
+	w, err := p.resolve(ctx, id)
+	if err != nil {
+		return "", false
+	}
+	scope := w.ReviewScope(version, created)
+	return scope, p.canSeeWork(Content, w, Viewer(ctx), scope)
+}
+
+func (p Policy) resolve(ctx context.Context, id model.ItemID) (Work, error) {
+	if p.Lookup == nil || Viewer(ctx) == "" {
+		return Work{}, nil
+	}
+	return p.Lookup(ctx, id)
+}
+
 // Check preserves lookup errors for callers that must distinguish a missing
 // work from a temporary outage. Never expose these errors to a reader.
 func (p Policy) Check(ctx context.Context, id model.ItemID, target Target) (bool, error) {
-	viewer := Viewer(ctx)
-	if viewer == "" || p.Lookup == nil || (viewer != Owner && !p.Authors.includes(viewer)) {
-		return false, nil
-	}
-	work, err := p.Lookup(ctx, id)
+	work, err := p.resolve(ctx, id)
 	if err != nil {
 		return false, err
 	}
-	return p.canSeeWork(ctx, id, target, work, viewer), nil
+	return p.canSeeWork(target, work, Viewer(ctx), work.Scope(work.Latest)), nil
 }
 
-func (p Policy) canSeeWork(ctx context.Context, id model.ItemID, target Target, work Work, viewer model.WriterID) bool {
-	if !p.Authors.includes(work.Author) {
+func (p Policy) canSeeWork(target Target, work Work, viewer model.WriterID, scope model.Audience) bool {
+	if viewer == "" || !p.Authors.includes(work.Author) {
 		return false
 	}
 	switch work.State {
@@ -129,13 +177,7 @@ func (p Policy) canSeeWork(ctx context.Context, id model.ItemID, target Target, 
 		if work.State != Published {
 			return false
 		}
-		if viewer == Owner {
-			return true
-		}
-		if target == Content && p.Shared != nil {
-			shared, err := p.Shared(ctx, id, viewer)
-			return err == nil && shared
-		}
+		return viewer == Owner || target == Content && scope == model.House
 	}
 	return false
 }

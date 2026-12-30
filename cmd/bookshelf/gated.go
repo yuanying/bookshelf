@@ -64,7 +64,7 @@ func gatedProtection(mapping, relay, workAuthors string, transport http.RoundTri
 				unauthorized(w, r)
 				return
 			}
-			viewer := authors[sub]
+			viewer := authors.FileViewer(sub, relay)
 			if writers[sub] == audience.Owner {
 				viewer = audience.Owner
 			}

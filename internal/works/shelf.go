@@ -29,13 +29,10 @@ type Shelf struct {
 	Git        *workgit.Store
 	root       string
 	index      *catalog.Index
-	reviews    *reviews.Store
 	authors    map[model.WriterID]*repository
 	names      map[model.WriterID]string
 	cache      editions
 	converting chan struct{}
-	// Confirmation must exclude all changes to the set of candidates.
-	contests sync.RWMutex
 }
 
 type repository struct {
@@ -69,13 +66,18 @@ func (s *Shelf) name(id model.WriterID) string {
 }
 
 func Open(root string, idx *catalog.Index, store *reviews.Store, authors audience.Authors, names map[model.WriterID]string) *Shelf {
-	s := &Shelf{Git: workgit.New(root, workgit.Limits{}), root: root, index: idx, reviews: store,
+	s := &Shelf{Git: workgit.New(root, workgit.Limits{}), root: root, index: idx,
 		authors: make(map[model.WriterID]*repository), names: maps.Clone(names), converting: make(chan struct{}, 1)}
 	for _, id := range authors {
 		s.authors[id] = new(repository)
 	}
-	idx.Works = audience.Policy{Authors: authors, Lookup: s.lookup, Shared: store.Shared}
+	idx.Works = audience.Policy{Authors: authors, Lookup: s.lookup}
 	store.CheckVersion = s.checkVersion
+	store.LockPublication = func(author model.WriterID) func() {
+		repo := s.authors[author]
+		repo.update.Lock()
+		return repo.update.Unlock
+	}
 	s.Scan()
 	return s
 }
@@ -116,7 +118,8 @@ func (s *Shelf) lookup(_ context.Context, id model.ItemID) (audience.Work, error
 	if e.latest().Withdrawn {
 		state = audience.Withdrawn
 	}
-	return audience.Work{Author: author, State: state}, nil
+	v := e.latest()
+	return audience.Work{Author: author, State: state, Latest: v.Number, FirstHouseVersion: v.FirstHouseVersion, OpenedAt: v.OpenedAt}, nil
 }
 
 func (s *Shelf) Scan() {
@@ -132,8 +135,6 @@ func (s *Shelf) rescan(author model.WriterID) {
 	repo := s.authors[author]
 	repo.update.Lock()
 	defer repo.update.Unlock()
-	s.contests.RLock()
-	defer s.contests.RUnlock()
 	_ = s.refresh(author, repo) // logs and records each failure independently
 }
 
@@ -215,7 +216,7 @@ func (s *Shelf) read(author model.WriterID, repo *repository) (map[string]entry,
 			ID: ID(author, folder), Collection: model.CollectionWorks,
 			Title: book.Title, Authors: []string{s.name(author)}, Date: &v.PublishedAt,
 			Synopsis: book.Synopsis, Cover: book.CoverName,
-			WorkInfo: model.WorkInfo{Version: v.Number, Theme: book.Theme, Contest: book.Contest, Series: book.Series},
+			WorkInfo: model.WorkInfo{Audience: v.Audience, Version: v.Number, Theme: book.Theme, Contest: book.Contest, Series: book.Series},
 		}
 		for _, tag := range []string{book.Theme, book.Contest, book.Series} {
 			if tag != "" {
@@ -240,7 +241,9 @@ func (s *Shelf) Editions(ctx context.Context, id model.ItemID) ([]Edition, error
 	}
 	list := make([]Edition, 0, len(e.versions))
 	for _, v := range slices.Backward(e.versions) {
-		list = append(list, Edition{v.Number, v.PublishedAt})
+		if s.index.Works.CanReadVersion(ctx, id, v.Number) {
+			list = append(list, Edition{v.Number, v.PublishedAt})
+		}
 	}
 	return list, nil
 }
@@ -257,12 +260,15 @@ func (s *Shelf) Cover(ctx context.Context, id model.ItemID, version int) (manusc
 
 func (s *Shelf) readVersion(ctx context.Context, id model.ItemID, version int, prefix string, mode renderMode) (manuscript.Result, error) {
 	author, folder, e, err := s.find(id)
-	if err != nil || !s.index.Works.CanSee(ctx, id, audience.Content) || version < 0 || version > len(e.versions) {
+	if err != nil || version < 0 || version > len(e.versions) {
 		return manuscript.Result{}, fs.ErrNotExist
 	}
 	v := e.latest()
 	if version != 0 {
 		v = e.versions[version-1]
+	}
+	if !s.index.Works.CanReadVersion(ctx, id, v.Number) {
+		return manuscript.Result{}, fs.ErrNotExist
 	}
 	images := ""
 	if prefix != "" {
@@ -284,7 +290,7 @@ func (s *Shelf) readVersion(ctx context.Context, id model.ItemID, version int, p
 func (s *Shelf) checkVersion(ctx context.Context, id model.ItemID, v int, quote string) bool {
 	if quote == "" {
 		_, _, e, err := s.find(id)
-		return err == nil && v > 0 && v <= len(e.versions) && s.index.Works.CanSee(ctx, id, audience.Content)
+		return err == nil && v > 0 && v <= len(e.versions) && s.index.Works.CanReadVersion(ctx, id, v)
 	}
 	book, err := s.Read(ctx, id, v, "")
 	return err == nil && book.ContainsQuote(quote)
@@ -319,12 +325,14 @@ func Issues(result manuscript.Result) []string {
 }
 
 type Work struct {
-	ID        model.ItemID      `json:"item_id"`
-	Folder    string            `json:"work"`
-	Title     string            `json:"title"`
-	Withdrawn bool              `json:"withdrawn"`
-	Hidden    bool              `json:"hidden,omitempty"`
-	Versions  []workgit.Version `json:"versions"`
+	Audience          model.Audience    `json:"audience"`
+	FirstHouseVersion int               `json:"first_house_version,omitempty"`
+	ID                model.ItemID      `json:"item_id"`
+	Folder            string            `json:"work"`
+	Title             string            `json:"title"`
+	Withdrawn         bool              `json:"withdrawn"`
+	Hidden            bool              `json:"hidden,omitempty"`
+	Versions          []workgit.Version `json:"versions"`
 }
 
 func (s *Shelf) List(ctx context.Context) ([]Work, error) {
@@ -340,7 +348,12 @@ func (s *Shelf) List(ctx context.Context) ([]Work, error) {
 	out := []Work{}
 	for _, name := range slices.Sorted(maps.Keys(snap.works)) {
 		e := snap.works[name]
-		out = append(out, Work{e.item.ID, name, e.item.Title, e.latest().Withdrawn, e.hidden, slices.Clone(e.versions)})
+		v := e.latest()
+		out = append(out, Work{
+			ID: e.item.ID, Folder: name, Title: e.item.Title,
+			Audience: v.Audience, FirstHouseVersion: v.FirstHouseVersion,
+			Withdrawn: v.Withdrawn, Hidden: e.hidden, Versions: slices.Clone(e.versions),
+		})
 	}
 	return out, nil
 }
@@ -357,8 +370,6 @@ func (s *Shelf) change(ctx context.Context, update func(string) error) error {
 	}
 	repo.update.Lock()
 	defer repo.update.Unlock()
-	s.contests.RLock()
-	defer s.contests.RUnlock()
 	err := update(string(author))
 	// A request cancellation after the git write must not leave the old view.
 	if s.refresh(author, repo) != nil {
@@ -367,7 +378,7 @@ func (s *Shelf) change(ctx context.Context, update func(string) error) error {
 	return err
 }
 
-func (s *Shelf) Publish(ctx context.Context, folder, commit string) (workgit.Version, []string, error) {
+func (s *Shelf) Publish(ctx context.Context, folder, commit string, scope model.Audience) (workgit.Version, []string, error) {
 	var version workgit.Version
 	var issues []string
 	err := s.change(ctx, func(author string) error {
@@ -377,7 +388,7 @@ func (s *Shelf) Publish(ctx context.Context, folder, commit string) (workgit.Ver
 			return err
 		}
 		defer s.release()
-		version, err = s.Git.Publish(author, folder, commit, func(files fs.FS) error {
+		version, err = s.Git.Publish(author, folder, commit, scope, func(files fs.FS) error {
 			result, err := manuscript.Render(files, manuscript.Info{Author: s.name(model.WriterID(author)), Published: time.Now()})
 			if err != nil {
 				return err
@@ -388,12 +399,25 @@ func (s *Shelf) Publish(ctx context.Context, folder, commit string) (workgit.Ver
 			}
 			return nil
 		})
-		if err != nil && !errors.Is(err, ErrInvalid) {
+		if err != nil && !errors.Is(err, ErrInvalid) && !errors.Is(err, workgit.ErrNarrow) {
 			return ErrSource
 		}
 		return err
 	})
 	return version, issues, err
+}
+
+func (s *Shelf) OpenWork(ctx context.Context, folder string) (workgit.Version, error) {
+	var v workgit.Version
+	err := s.change(ctx, func(author string) error {
+		if _, _, _, err := s.find(ID(model.WriterID(author), folder)); err != nil {
+			return err
+		}
+		var err error
+		v, err = s.Git.OpenWork(author, folder)
+		return err
+	})
+	return v, err
 }
 
 func (s *Shelf) SetWithdrawn(ctx context.Context, folder string, withdraw bool) error {

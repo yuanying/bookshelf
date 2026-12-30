@@ -18,7 +18,11 @@ func TestDailyRestoreBranchAndWithdrawnEditionOffBranch(t *testing.T) {
 	first := c.git("rev-parse", "HEAD")
 	id := c.commit([]byte("edition"))
 	c.git("push", c.remote, "main")
-	if _, err := c.store.Publish("alice", "story", id, func(fs.FS) error { return nil }); err != nil {
+	if _, err := c.store.Publish("alice", "story", id, "owner", func(fs.FS) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	opened, err := c.store.OpenWork("alice", "story")
+	if err != nil {
 		t.Fatal(err)
 	}
 	if err := c.store.Withdraw("alice", "story"); err != nil {
@@ -47,7 +51,7 @@ func TestDailyRestoreBranchAndWithdrawnEditionOffBranch(t *testing.T) {
 	}
 	restored := workgit.New(root, workgit.Limits{})
 	history, err := restored.Versions("alice", "story")
-	if err != nil || len(history) != 1 || !history[0].Withdrawn || history[0].Commit != id {
+	if err != nil || len(history) != 1 || !history[0].Withdrawn || history[0].FirstHouseVersion != 1 || history[0].OpenedAt != opened.OpenedAt || history[0].Commit != id {
 		t.Fatalf("versions %v: %v", history, err)
 	}
 	f, err := restored.Files("alice", "story", id)

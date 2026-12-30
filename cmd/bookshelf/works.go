@@ -77,25 +77,6 @@ func registerWorkCatalog(mux *http.ServeMux, shelf *works.Shelf) {
 		list, err := shelf.Editions(r.Context(), model.ItemID(r.PathValue("id")))
 		respond(w, list, err)
 	})
-	mux.HandleFunc("GET /api/contests", func(w http.ResponseWriter, r *http.Request) {
-		groups, err := shelf.Contests(r.Context())
-		respond(w, map[string]any{"contests": groups}, err)
-	})
-	mux.HandleFunc("POST /api/contests", func(w http.ResponseWriter, r *http.Request) {
-		var input struct {
-			Contest string         `json:"contest"`
-			IDs     []model.ItemID `json:"ids"`
-		}
-		if !decodeWorkInput(w, r, &input) {
-			return
-		}
-		err := shelf.Share(r.Context(), input.Contest, input.IDs)
-		if errors.Is(err, works.ErrChanged) {
-			writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
-			return
-		}
-		workUpdated(w, err)
-	})
 }
 
 func registerWorkFiles(mux *http.ServeMux, shelf *works.Shelf) {

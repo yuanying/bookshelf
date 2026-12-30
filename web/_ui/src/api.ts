@@ -7,7 +7,9 @@ export const collectionNames: Record<Collection, string> = {
   kindle: "Kindle", narou: "なろう", yukkuri: "ゆっくり", works: "住人の作品",
 };
 const file = v.object({ format: v.picklist(["epub", "mobi"]), url: v.string() });
+export const audience = v.picklist(["owner", "house"]);
 const hit = v.object({
+  audience: v.optional(audience),
   id: v.string(),
   collection: v.picklist(collections),
   title: v.string(),
@@ -35,6 +37,7 @@ export const item = v.object({
 });
 export type Item = v.InferOutput<typeof item>;
 export const review = v.object({
+  audience: v.optional(audience),
   review_id: v.optional(v.string()),
   version: v.optional(v.number()),
   item_id: v.string(),
@@ -68,9 +71,8 @@ export function readableURL(book: Hit) {
   return book.files?.find(file => file.format === "epub")?.url ?? null;
 }
 
-export class ApiError extends Error {
-  constructor(message: string, readonly status?: number) { super(message); }
-}
+class ApiError extends Error {}
+export class AudienceChanged extends ApiError {}
 
 export async function request(url: string, options?: RequestInit) {
   const response = await fetch(url, options);
@@ -84,7 +86,7 @@ export async function request(url: string, options?: RequestInit) {
     case 401: throw new ApiError("認証が必要です。ログインしてから開き直してください。");
     case 404: throw new ApiError("本が見つかりません。");
     case 409:
-      if (url === "/api/contests") throw new ApiError("候補が変わりました。もう一度確認してください。", 409);
+      if (url.startsWith("/api/works/")) throw new AudienceChanged();
       throw new ApiError("すでに索引を読み直しています。");
     default: throw new ApiError("本棚に接続できません。時間をおいてもう一度お試しください。");
   }

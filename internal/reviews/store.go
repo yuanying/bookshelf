@@ -43,6 +43,8 @@ type Store struct {
 	noticeMu sync.Mutex
 	changed  chan struct{}
 
+	// LockPublication serializes review creation with opening an edition to the house.
+	LockPublication func(model.WriterID) func()
 	// CheckVersion checks delivery, and, for a nonempty quote, that it is from the body.
 	CheckVersion func(ctx context.Context, id model.ItemID, version int, quote string) bool
 }
@@ -113,9 +115,10 @@ func (s *Store) Delete(ctx context.Context, id model.ItemID) error {
 
 type Entry struct {
 	model.Review
-	ItemMissing bool   `json:"item_missing"`
-	ReviewID    string `json:"review_id,omitempty"`
-	Version     int    `json:"version,omitempty"`
+	Audience    model.Audience `json:"audience,omitempty"`
+	ItemMissing bool           `json:"item_missing"`
+	ReviewID    string         `json:"review_id,omitempty"`
+	Version     int            `json:"version,omitempty"`
 }
 
 func (s *Store) ByItem(ctx context.Context, id model.ItemID) ([]Entry, error) {
@@ -145,9 +148,9 @@ func (s *Store) list(ctx context.Context, filter, value string) ([]Entry, error)
 		return nil, ErrNoWriter
 	}
 	rows, err := s.db.QueryContext(ctx, `SELECT * FROM (
- SELECT item_id, writer_id, body, updated_ns, '' AS review_id, 0 AS version FROM reviews
+ SELECT item_id, writer_id, body, updated_ns, '' AS review_id, 0 AS version, 0 AS created_ns FROM reviews
  UNION ALL
- SELECT item_id, ?, body, updated_ns, id, version FROM work_reviews
+ SELECT item_id, ?, body, updated_ns, id, version, created_ns FROM work_reviews
  ) WHERE `+filter+` ORDER BY updated_ns DESC, item_id, writer_id, review_id`, audience.Owner, value)
 	if err != nil {
 		return nil, err
@@ -157,9 +160,16 @@ func (s *Store) list(ctx context.Context, filter, value string) ([]Entry, error)
 	var ids []model.ItemID
 	for rows.Next() {
 		var entry Entry
-		var ns int64
-		if err := rows.Scan(&entry.ItemID, &entry.WriterID, &entry.Body, &ns, &entry.ReviewID, &entry.Version); err != nil {
+		var ns, created int64
+		if err := rows.Scan(&entry.ItemID, &entry.WriterID, &entry.Body, &ns, &entry.ReviewID, &entry.Version, &created); err != nil {
 			return nil, err
+		}
+		if entry.ItemID.IsWork() {
+			var ok bool
+			entry.Audience, ok = s.index.Works.Review(ctx, entry.ItemID, entry.Version, time.Unix(0, created))
+			if !ok {
+				continue
+			}
 		}
 		entry.UpdatedAt = time.Unix(0, ns).UTC()
 		entries = append(entries, entry)
@@ -168,8 +178,6 @@ func (s *Store) list(ctx context.Context, filter, value string) ([]Entry, error)
 	if err := rows.Err(); err != nil || len(entries) == 0 {
 		return entries, err
 	}
-	// Check access after exhausting rows: sharing records may use this
-	// same SQLite connection, including for works no longer indexed.
 	found, err := s.index.ExistingItems(ctx, ids)
 	if err != nil {
 		return nil, err

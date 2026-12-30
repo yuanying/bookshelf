@@ -148,6 +148,7 @@ function Feed({ url, empty, missing = false }: { url: string; empty: string; mis
             {entry.item_missing ? <span className="review-book gone">{entry.item_id}</span> : <BookTitle id={entry.item_id} />}
             <strong className="writer">{entry.writer_id}</strong>
             {entry.version && <span>第{entry.version}版</span>}
+            {entry.audience === "owner" && <span className="tag">作者だけが読めます</span>}
             <time className="quiet" dateTime={entry.updated_at}>{when(entry.updated_at)}</time>
             {missing && entry.writer_id === writer && <span className="row end">
               <button className="button small" onClick={() => remove(entry.item_id)}>削除</button>

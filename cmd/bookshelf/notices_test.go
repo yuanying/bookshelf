@@ -36,7 +36,7 @@ func TestMissingWorkDoesNotBlockOtherNoticesOrGetAcknowledged(t *testing.T) {
 	idx, s := noticeStore(t, t.TempDir())
 	owner, a := workReader(t, audience.Owner), workReader(t, "a")
 	for _, id := range []model.ItemID{"works:a:missing", "works:a:available"} {
-		if _, err := s.AddWorkReview(owner, id, 1, "test", "", ""); err != nil {
+		if _, err := s.AddWorkReview(owner, id, 1, "test", "", "", "owner"); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -77,7 +77,7 @@ func TestChangeBetweenCheckingAndWaitingWakesBothReaders(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.AddWorkReview(workReader(t, audience.Owner), "works:a:one", 1, "test", "", ""); err != nil {
+	if _, err := s.AddWorkReview(workReader(t, audience.Owner), "works:a:one", 1, "test", "", "", "owner"); err != nil {
 		t.Fatal(err)
 	}
 	for _, n := range []reviews.Notice{first, second} {
@@ -94,7 +94,7 @@ func TestNoticeReplayAndLateAckPreserveNewEdits(t *testing.T) {
 	idx, s := noticeStore(t, dir)
 	owner, a := workReader(t, audience.Owner), workReader(t, "a")
 	const id = "works:a:one"
-	r, err := s.AddWorkReview(owner, id, 1, "first", "", "")
+	r, err := s.AddWorkReview(owner, id, 1, "first", "", "", "owner")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -126,7 +126,7 @@ func TestNoticeReplayAndLateAckPreserveNewEdits(t *testing.T) {
 	if err := s.AckNotice(a, edit.ID); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Reply(a, id, r.ID, "reply"); err != nil {
+	if _, err := s.Reply(a, id, r.ID, "reply"); err != nil {
 		t.Fatal(err)
 	}
 	if got, err := s.NextNotice(a, 0); err != nil || got.ID != "" {
@@ -173,7 +173,7 @@ func TestDeletedFeedbackDoesNotGenerateNotice(t *testing.T) {
 	_, s := noticeStore(t, t.TempDir())
 	owner := workReader(t, audience.Owner)
 	const id = "works:a:one"
-	r, err := s.AddWorkReview(owner, id, 1, "first", "", "")
+	r, err := s.AddWorkReview(owner, id, 1, "first", "", "", "owner")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -195,7 +195,7 @@ func TestNoticeStreamAndAckAreAuthorOnly(t *testing.T) {
 	idx, s := noticeStore(t, t.TempDir())
 	owner := workReader(t, audience.Owner)
 	for _, id := range []model.ItemID{"works:a:one", "works:a:two", "works:b:hidden"} {
-		r, err := s.AddWorkReview(owner, id, 1, "private", "quote", "location")
+		r, err := s.AddWorkReview(owner, id, 1, "private", "quote", "location", "owner")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -288,7 +288,7 @@ func TestStreamBatchesUntilQuietButBoundsContinuousEdits(t *testing.T) {
 		go streamNotices(w, httptest.NewRequestWithContext(ctx, "GET", "/notices/stream", nil), s)
 		synctest.Wait()
 		const id = "works:a:one"
-		r, err := s.AddWorkReview(owner, id, 1, "first", "", "")
+		r, err := s.AddWorkReview(owner, id, 1, "first", "", "", "owner")
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -70,9 +70,13 @@ func TestWebE2E(t *testing.T) {
 			if author == "b" {
 				drafts = []string{strings.Replace(firstDraft, "空の瓶", "波打ち際", 1) + "\n　砂に一行、返事を書いた。"}
 			}
+			scope := model.House
+			if author == "b" {
+				scope = model.OwnerOnly
+			}
 			for _, source := range drafts {
 				commit := pushDraft(t, dir, server.URL+"/git/"+author, "X-Demo: seed", source)
-				if _, _, err := shelf.Publish(audience.WithViewer(t.Context(), model.WriterID(author)), testFolder, commit); err != nil {
+				if _, _, err := shelf.Publish(audience.WithViewer(t.Context(), model.WriterID(author)), testFolder, commit, scope); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -97,10 +101,15 @@ func TestWebE2E(t *testing.T) {
 	if synthetic {
 		mux.HandleFunc("POST /demo/reply/{id}", func(w http.ResponseWriter, r *http.Request) {
 			ctx := reviews.WithWriter(audience.WithViewer(r.Context(), "b"), "b")
-			workUpdated(w, store.Reply(ctx, works.ID("b", testFolder), r.PathValue("id"), "潮が満ちるまでの短い手紙です。"))
+			_, err := store.Reply(ctx, works.ID("b", testFolder), r.PathValue("id"), "潮が満ちるまでの短い手紙です。")
+			workUpdated(w, err)
+		})
+		mux.HandleFunc("POST /demo/open", func(w http.ResponseWriter, r *http.Request) {
+			_, err := shelf.OpenWork(audience.WithViewer(r.Context(), "b"), testFolder)
+			workUpdated(w, err)
 		})
 		mux.HandleFunc("POST /demo/publish", func(w http.ResponseWriter, r *http.Request) {
-			version, _, err := shelf.Publish(audience.WithViewer(r.Context(), "b"), testFolder, revision)
+			version, _, err := shelf.Publish(audience.WithViewer(r.Context(), "b"), testFolder, revision, "house")
 			respond(w, version.Number, err)
 		})
 	}
