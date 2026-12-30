@@ -42,7 +42,7 @@
 
 ## Related ADRs
 
-- Related: [ADR-0018 渡した作品を家の住人全員に見せる](0018-open-published-works-to-residents.md)
+- Related: [ADR-0018 作者が作品を渡す相手を選び、家の全員に広げられるようにする](0018-open-published-works-to-residents.md)
 - Related: [ADR-0007 MCP は本文を連結できる平文で返す](0007-return-paged-plain-text.md)
 - Related: [ADR-0008 選んだ yukkuri の SS を縦書き EPUB にまとめる](0008-bundle-yukkuri-epub.md)
 - Related: [ADR-0009 小説を本棚のブラウザ画面で読む](0009-read-novels-in-the-browser.md)

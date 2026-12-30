@@ -27,7 +27,7 @@
 
 ## Related ADRs
 
-- Related: [ADR-0018 渡した作品を家の住人全員に見せる](0018-open-published-works-to-residents.md)
+- Related: [ADR-0018 作者が作品を渡す相手を選び、家の全員に広げられるようにする](0018-open-published-works-to-residents.md)
 - Superseded in part by: [ADR-0015 住人の作品を見せる相手を一か所で判定する](0015-limit-who-sees-resident-works.md)
 - Related: [ADR-0016 住人の原稿を縦書き EPUB に変換し、覚え書きを読む順から外す](0016-render-resident-works.md)
 - Supersedes in part: [ADR-0005 の Decision 項 1（家との契約）](0005-serve-mcp-in-study.md) の道具と原本の相対パス

@@ -43,7 +43,7 @@
 
 ## Related ADRs
 
-- Related: [ADR-0018 渡した作品を家の住人全員に見せる](0018-open-published-works-to-residents.md)
+- Related: [ADR-0018 作者が作品を渡す相手を選び、家の全員に広げられるようにする](0018-open-published-works-to-residents.md)
 - Supersedes in part: [ADR-0004 感想を本棚の中で書き手ごとに保存する](0004-keep-reviews-in-bookshelf.md) の Decision 項 1（保存単位）
 - Supersedes in part: [ADR-0005 書斎の MCP は中継を認証し住人の身元を受け取る](0005-serve-mcp-in-study.md) の Decision 項 1（家との契約）の道具の一覧
 - Related: [ADR-0009 小説を本棚のブラウザ画面で読む](0009-read-novels-in-the-browser.md)
