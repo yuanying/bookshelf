@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -87,6 +88,7 @@ const (
 )
 
 type Work struct {
+	Readers           []model.Reader
 	Latest            int
 	FirstHouseVersion int
 	OpenedAt          time.Time
@@ -99,21 +101,35 @@ func (w Work) Scope(version int) model.Audience {
 	if w.FirstHouseVersion > 0 && version >= w.FirstHouseVersion && version <= w.Latest && !w.OpenedAt.IsZero() {
 		return model.House
 	}
+	for _, r := range w.Readers {
+		if version >= r.FirstVersion && version <= w.Latest {
+			return model.Chosen
+		}
+	}
 	return model.OwnerOnly
 }
 
 // ReviewScope never widens an existing review, even when edited or answered.
 func (w Work) ReviewScope(version int, created time.Time) model.Audience {
-	if created.After(w.OpenedAt) {
-		return w.Scope(version)
+	if created.After(w.OpenedAt) && w.Scope(version) == model.House {
+		return model.House
 	}
 	return model.OwnerOnly
 }
 
 // Policy consults the authoritative records, never a decision stored in the index.
 type Policy struct {
+	Names   map[model.WriterID]string
 	Authors Authors
+	Readers map[model.WriterID]string
 	Lookup  func(context.Context, model.ItemID) (Work, error)
+}
+
+func (p Policy) AuthorName(id model.WriterID) string {
+	if name := p.Names[id]; name != "" {
+		return name
+	}
+	return string(id)
 }
 
 // CanPreview checks an author's private namespace before opening a commit.
@@ -129,16 +145,103 @@ func (p Policy) CanSee(ctx context.Context, id model.ItemID, target Target) bool
 
 func (p Policy) CanReadVersion(ctx context.Context, id model.ItemID, version int) bool {
 	w, err := p.resolve(ctx, id)
-	return err == nil && p.canSeeWork(Content, w, Viewer(ctx), w.Scope(version))
+	return err == nil && p.canSeeWork(Content, w, Viewer(ctx), w.scopeFor(Viewer(ctx), version, p.Readers))
+}
+
+func (w Work) scopeFor(viewer model.WriterID, version int, names map[model.WriterID]string) model.Audience {
+	scope := w.Scope(version)
+	if scope == model.Chosen {
+		for _, r := range w.Readers {
+			if names[viewer] != "" && r.ID == viewer && version >= r.FirstVersion && !r.Since.IsZero() {
+				return model.Chosen
+			}
+		}
+		return model.OwnerOnly
+	}
+	return scope
+}
+
+// Recipients never discloses the other readers to a chosen reader.
+func (p Policy) Recipients(ctx context.Context, w Work, ids []model.WriterID) []model.Reader {
+	if v := Viewer(ctx); v != Owner && v != w.Author {
+		return nil
+	}
+	var out []model.Reader
+	for _, r := range w.Readers {
+		if ids != nil && !slices.Contains(ids, r.ID) {
+			continue
+		}
+		r.Name = p.Readers[r.ID]
+		if r.Name == "" {
+			r.Name = string(r.ID)
+		}
+		out = append(out, r)
+	}
+	return out
+}
+
+// Snapshot is immutable. Legacy rows have no snapshot and only ever used owner/house.
+type Snapshot struct {
+	Scope   model.Audience
+	IDs     []model.WriterID
+	Created time.Time
+}
+
+// NewReview checks the readership shown to the owner, including changes
+// from one chosen group to another on the same edition.
+func (w Work) NewReview(version int, expected model.Audience, ids []model.WriterID, authorOnly bool, now time.Time) (Snapshot, bool) {
+	if w.State != Published || version < 1 || (w.Latest > 0 && version > w.Latest) || w.Scope(version) != expected {
+		return Snapshot{}, false
+	}
+	saved := Snapshot{Scope: expected, Created: now}
+	if expected == model.Chosen {
+		for _, r := range w.Readers {
+			if r.FirstVersion <= version {
+				saved.IDs = append(saved.IDs, r.ID)
+			}
+		}
+	}
+	slices.Sort(saved.IDs)
+	if !slices.Equal(saved.IDs, slices.Sorted(slices.Values(ids))) {
+		return Snapshot{}, false
+	}
+	if authorOnly {
+		saved.Scope = model.OwnerOnly
+		saved.IDs = nil
+	}
+	return saved, true
 }
 
 func (p Policy) Review(ctx context.Context, id model.ItemID, version int, created time.Time) (model.Audience, bool) {
+	return p.StoredReview(ctx, id, version, created, Snapshot{})
+}
+
+func (p Policy) StoredReview(ctx context.Context, id model.ItemID, version int, created time.Time, saved Snapshot) (model.Audience, bool) {
 	w, err := p.resolve(ctx, id)
 	if err != nil {
 		return "", false
 	}
-	scope := w.ReviewScope(version, created)
-	return scope, p.canSeeWork(Content, w, Viewer(ctx), scope)
+	scope := saved.Scope
+	viewer := Viewer(ctx)
+	if scope == "" {
+		scope = w.ReviewScope(version, created)
+	}
+	if viewer != Owner && viewer != w.Author {
+		current := w.scopeFor(viewer, version, p.Readers)
+		switch scope {
+		case model.Chosen:
+			if current == model.OwnerOnly || p.Readers[viewer] == "" || !slices.Contains(saved.IDs, viewer) {
+				return "", false
+			}
+		case model.House:
+			if current != model.House {
+				return "", false
+			}
+		default:
+			return "", false
+		}
+	}
+	return scope, p.canSeeWork(Content, w, viewer, scope)
 }
 
 func (p Policy) resolve(ctx context.Context, id model.ItemID) (Work, error) {
@@ -155,7 +258,7 @@ func (p Policy) Check(ctx context.Context, id model.ItemID, target Target) (bool
 	if err != nil {
 		return false, err
 	}
-	return p.canSeeWork(target, work, Viewer(ctx), work.Scope(work.Latest)), nil
+	return p.canSeeWork(target, work, Viewer(ctx), work.scopeFor(Viewer(ctx), work.Latest, p.Readers)), nil
 }
 
 func (p Policy) canSeeWork(target Target, work Work, viewer model.WriterID, scope model.Audience) bool {
@@ -177,7 +280,7 @@ func (p Policy) canSeeWork(target Target, work Work, viewer model.WriterID, scop
 		if work.State != Published {
 			return false
 		}
-		return viewer == Owner || target == Content && scope == model.House
+		return viewer == Owner || target == Content && (scope == model.House || scope == model.Chosen)
 	}
 	return false
 }

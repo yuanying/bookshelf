@@ -66,6 +66,16 @@ func Open(books, filename string, index *catalog.Index) (*Store, error) {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1)
+	// v0.7 inserts explicit columns and ignores this nullable addition.
+	var present int
+	err = db.QueryRow("SELECT count(*) FROM pragma_table_info('work_reviews') WHERE name='recipients'").Scan(&present)
+	if err == nil && present == 0 {
+		_, err = db.Exec("ALTER TABLE work_reviews ADD COLUMN recipients TEXT")
+	}
+	if err != nil {
+		_ = db.Close()
+		return nil, err
+	}
 	return &Store{db: db, index: index, changed: make(chan struct{})}, nil
 }
 
@@ -148,9 +158,9 @@ func (s *Store) list(ctx context.Context, filter, value string) ([]Entry, error)
 		return nil, ErrNoWriter
 	}
 	rows, err := s.db.QueryContext(ctx, `SELECT * FROM (
- SELECT item_id, writer_id, body, updated_ns, '' AS review_id, 0 AS version, 0 AS created_ns FROM reviews
+ SELECT item_id, writer_id, body, updated_ns, '' AS review_id, 0 AS version, 0 AS created_ns, NULL AS recipients FROM reviews
  UNION ALL
- SELECT item_id, ?, body, updated_ns, id, version, created_ns FROM work_reviews
+ SELECT item_id, ?, body, updated_ns, id, version, created_ns, recipients FROM work_reviews
  ) WHERE `+filter+` ORDER BY updated_ns DESC, item_id, writer_id, review_id`, audience.Owner, value)
 	if err != nil {
 		return nil, err
@@ -161,12 +171,13 @@ func (s *Store) list(ctx context.Context, filter, value string) ([]Entry, error)
 	for rows.Next() {
 		var entry Entry
 		var ns, created int64
-		if err := rows.Scan(&entry.ItemID, &entry.WriterID, &entry.Body, &ns, &entry.ReviewID, &entry.Version, &created); err != nil {
+		var saved snapshot
+		if err := rows.Scan(&entry.ItemID, &entry.WriterID, &entry.Body, &ns, &entry.ReviewID, &entry.Version, &created, &saved); err != nil {
 			return nil, err
 		}
 		if entry.ItemID.IsWork() {
 			var ok bool
-			entry.Audience, ok = s.index.Works.Review(ctx, entry.ItemID, entry.Version, time.Unix(0, created))
+			entry.Audience, ok = s.index.Works.StoredReview(ctx, entry.ItemID, entry.Version, time.Unix(0, created), saved.Snapshot)
 			if !ok {
 				continue
 			}

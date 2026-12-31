@@ -25,11 +25,12 @@ const (
 
 type protection struct {
 	authors         audience.Authors
+	readers         map[model.WriterID]string
 	author          func(http.Handler) http.Handler
 	web, files, mcp func(http.Handler) http.Handler
 }
 
-func gatedProtection(mapping, relay, workAuthors string, transport http.RoundTripper) (protection, error) {
+func gatedProtection(mapping, relay, workAuthors string, transport http.RoundTripper, residents string) (protection, error) {
 	var protect protection
 	if relay != "" && (!strings.HasPrefix(relay, "system:serviceaccount:") || strings.ContainsAny(relay, " \t\r\n")) {
 		return protect, errors.New("MCP requires the relay ServiceAccount username")
@@ -39,6 +40,32 @@ func gatedProtection(mapping, relay, workAuthors string, transport http.RoundTri
 		return protect, err
 	}
 	protect.authors = authors
+	files := authors
+	if residents != "" {
+		var pairs []string
+		protect.readers = map[model.WriterID]string{}
+		seen := map[string]bool{}
+		for entry := range strings.SplitSeq(residents, ",") {
+			sub, rest, _ := strings.Cut(entry, "=")
+			id, name, ok := strings.Cut(rest, "=")
+			if !ok || !validDisplayName(name) || seen[strings.TrimSpace(name)] {
+				return protect, errors.New("work readers require unique ServiceAccount=resident=display name entries")
+			}
+			name = strings.TrimSpace(name)
+			seen[name] = true
+			pairs = append(pairs, sub+"="+id)
+			protect.readers[model.WriterID(id)] = name
+		}
+		files, err = audience.ParseAuthors(strings.Join(pairs, ","), relay)
+		if err != nil {
+			return protect, err
+		}
+		for sub, id := range authors {
+			if files[sub] != id {
+				return protect, errors.New("work readers must include the same ServiceAccount for every author")
+			}
+		}
+	}
 	writers := make(map[string]model.WriterID)
 	keys := &gatedKeys{client: &http.Client{
 		Transport:     transport,
@@ -64,7 +91,7 @@ func gatedProtection(mapping, relay, workAuthors string, transport http.RoundTri
 				unauthorized(w, r)
 				return
 			}
-			viewer := authors.FileViewer(sub, relay)
+			viewer := files.FileViewer(sub, relay)
 			if writers[sub] == audience.Owner {
 				viewer = audience.Owner
 			}
@@ -77,8 +104,8 @@ func gatedProtection(mapping, relay, workAuthors string, transport http.RoundTri
 			if !ok || sub == "" || writer == "" || strings.ContainsAny(pair, " \t\r\n") || strings.Contains(writer, "=") || writers[sub] != "" {
 				return protect, errors.New("gated writers must be unique subject=writer pairs separated by commas")
 			}
-			if authors[sub] != "" {
-				return protect, errors.New("a work author cannot be a gated writer")
+			if files[sub] != "" {
+				return protect, errors.New("a work resident cannot be a gated writer")
 			}
 			if sub == relay {
 				return protect, errors.New("the MCP relay cannot be a gated writer")

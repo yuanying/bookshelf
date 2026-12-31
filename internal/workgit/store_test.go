@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -232,7 +233,7 @@ func TestRetryingPublishedCommitKeepsEditionUnlessWithdrawn(t *testing.T) {
 		return v
 	}
 	first := publish()
-	if retry := publish(); retry != first {
+	if retry := publish(); !reflect.DeepEqual(retry, first) {
 		t.Fatalf("retry changed edition: %+v -> %+v", first, retry)
 	}
 	if err := c.store.Withdraw("alice", "story"); err != nil {

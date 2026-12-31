@@ -61,6 +61,7 @@ func TestWebE2E(t *testing.T) {
 	var revision string
 	if synthetic {
 		shelf = works.Open(t.TempDir(), idx, store, audience.Authors{"demo:a": "a", "demo:b": "b"}, map[model.WriterID]string{"a": "筆名甲", "b": "筆名乙"})
+		idx.Works.Readers = map[model.WriterID]string{"a": "筆名甲", "b": "筆名乙", "c": "読者丙"}
 		// Seed through git, not catalog rows, so old editions and contests also work.
 		for _, author := range []string{"a", "b"} {
 			server := httptest.NewServer(shelf.Git.Handler(func(*http.Request) string { return author }))
@@ -105,7 +106,17 @@ func TestWebE2E(t *testing.T) {
 			workUpdated(w, err)
 		})
 		mux.HandleFunc("POST /demo/open", func(w http.ResponseWriter, r *http.Request) {
-			_, err := shelf.OpenWork(audience.WithViewer(r.Context(), "b"), testFolder)
+			ctx := audience.WithViewer(r.Context(), "b")
+			scope := model.House
+			var readers []model.WriterID
+			if r.URL.Query().Has("chosen") {
+				scope = model.Chosen
+				readers = []model.WriterID{"a"}
+			}
+			d, err := shelf.Deliver(ctx, testFolder, "", scope, readers, "", true)
+			if err == nil && d.Confirm != "" {
+				_, err = shelf.Deliver(ctx, testFolder, "", scope, readers, d.Confirm, true)
+			}
 			workUpdated(w, err)
 		})
 		mux.HandleFunc("POST /demo/publish", func(w http.ResponseWriter, r *http.Request) {

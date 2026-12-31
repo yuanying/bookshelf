@@ -18,6 +18,7 @@ import (
 // Version is one handoff. Withdrawn applies to the entire work, including
 // previous versions. Only the latest version determines that state.
 type Version struct {
+	Readers           []model.Reader `json:"-"`
 	Audience          model.Audience `json:"audience"`
 	FirstHouseVersion int            `json:"-"`
 	OpenedAt          time.Time      `json:"-"`
@@ -43,48 +44,77 @@ func marker(work string, n int) plumbing.ReferenceName {
 	return plumbing.ReferenceName(prefix(work) + strconv.Itoa(n) + "-withdrawn")
 }
 
-var ErrNarrow = errors.New("家の全員に広げた作品は本人だけに戻せません。直しは確認用の画面で確かめてください")
+var ErrNarrow = errors.New("読める人は外せません。狭い範囲には戻せません")
 
-// Publish checks every file and invokes validate under the author lock.
-// The callback must not re-enter the Store for this author.
 func (s *Store) Publish(author, work, commit string, scope model.Audience, validate func(fs.FS) error) (Version, error) {
+	if validate == nil {
+		return Version{}, fs.ErrInvalid
+	}
+	return s.Deliver(author, work, commit, scope, Choice{}, validate)
+}
+
+func (s *Store) OpenWork(author, work string) (Version, error) {
+	return s.Deliver(author, work, "", model.House, Choice{}, nil)
+}
+
+// Deliver validates the manuscript and confirms the exact current grant history
+// under the same author lock as the single ref write. A nil validator means
+// widening the latest edition, not publishing a new commit.
+func (s *Store) Deliver(author, work, commit string, scope model.Audience, choice Choice, validate func(fs.FS) error) (Version, error) {
 	var v Version
 	err := s.withRepo(author, false, func(r *git.Repository) error {
-		if validate == nil || (scope != model.OwnerOnly && scope != model.House) {
-			return fs.ErrInvalid
-		}
-		files, err := s.files(r, work, commit)
-		if err != nil {
-			return err
-		}
-		if err := validate(files); err != nil {
-			return err
-		}
 		history, err := versions(r, work)
 		if err != nil {
 			return err
 		}
-		id := plumbing.NewHash(commit).String()
+		var last Version
 		if len(history) > 0 {
-			last := history[len(history)-1]
-			if last.Audience == model.House && scope != model.House {
-				return ErrNarrow
+			last = history[len(history)-1]
+		}
+		opening := validate == nil
+		if opening {
+			if commit != "" || last.Number == 0 || last.Withdrawn {
+				return fs.ErrNotExist
 			}
-			v.FirstHouseVersion, v.OpenedAt = last.FirstHouseVersion, last.OpenedAt
-			if !last.Withdrawn && last.Commit == id {
-				if scope != last.Audience {
-					v, err = s.openEdition(r, author, work, last)
-					return err
-				}
-				v = last
+			commit = last.Commit
+		} else {
+			files, err := s.files(r, work, commit)
+			if err != nil {
+				return err
+			}
+			if err := validate(files); err != nil {
+				return err
+			}
+			commit = plumbing.NewHash(commit).String()
+		}
+		added, err := choice.selectReaders(last, scope, opening)
+		if err != nil {
+			return err
+		}
+		at := time.Now().UTC()
+		v = last
+		var suffix string
+		if last.Commit == commit && !last.Withdrawn {
+			if scope == last.Audience && len(added) == 0 {
 				return nil
 			}
+			if at.Before(last.PublishedAt) {
+				return fs.ErrInvalid
+			}
+			suffix = fmt.Sprintf("%d-open-%d", v.Number, at.UnixNano())
+			if scope == model.Chosen {
+				suffix = fmt.Sprintf("%d-add-%d", v.Number, at.UnixNano())
+			}
+		} else {
+			v.Number, v.Commit, v.PublishedAt, v.Withdrawn = len(history)+1, commit, at, false
+			suffix = fmt.Sprintf("%d-%d-%s", v.Number, at.UnixNano(), scope)
 		}
-		v.Number, v.Commit, v.PublishedAt, v.Audience = len(history)+1, id, time.Now().UTC(), scope
+		v.Audience = scope
 		if scope == model.House && v.FirstHouseVersion == 0 {
-			v.FirstHouseVersion, v.OpenedAt = v.Number, v.PublishedAt
+			v.FirstHouseVersion, v.OpenedAt = v.Number, at
 		}
-		name := plumbing.ReferenceName(fmt.Sprintf("%s%d-%d-%s", prefix(work), v.Number, v.PublishedAt.UnixNano(), scope))
+		v.Readers = appendReaders(last.Readers, added, v.Number, at)
+		name := plumbing.ReferenceName(prefix(work) + suffix + encodeIDs(added))
 		if err := s.checkSize(author, int64(len(name))+41); err != nil {
 			return err
 		}
@@ -94,38 +124,6 @@ func (s *Store) Publish(author, work, commit string, scope model.Audience, valid
 		return Version{}, err
 	}
 	return v, nil
-}
-
-// OpenWork widens the current edition without changing its publication date.
-func (s *Store) OpenWork(author, work string) (Version, error) {
-	var v Version
-	err := s.withRepo(author, false, func(r *git.Repository) error {
-		history, err := versions(r, work)
-		if err != nil {
-			return err
-		}
-		if len(history) == 0 || history[len(history)-1].Withdrawn {
-			return fs.ErrNotExist
-		}
-		v, err = s.openEdition(r, author, work, history[len(history)-1])
-		return err
-	})
-	return v, err
-}
-
-func (s *Store) openEdition(r *git.Repository, author, work string, v Version) (Version, error) {
-	if v.Audience == model.House {
-		return v, nil
-	}
-	v.Audience, v.FirstHouseVersion, v.OpenedAt = model.House, v.Number, time.Now().UTC()
-	if v.OpenedAt.Before(v.PublishedAt) {
-		return Version{}, fs.ErrInvalid
-	}
-	name := plumbing.ReferenceName(fmt.Sprintf("%s%d-open-%d", prefix(work), v.Number, v.OpenedAt.UnixNano()))
-	if err := s.checkSize(author, int64(len(name))+41); err != nil {
-		return Version{}, err
-	}
-	return v, r.Storer.SetReference(plumbing.NewHashReference(name, plumbing.NewHash(v.Commit)))
 }
 
 func (s *Store) Withdraw(author, work string) error  { return s.setWithdrawn(author, work, true) }
@@ -191,6 +189,7 @@ func allVersions(r *git.Repository) (map[string][]Version, error) {
 	all := map[string][]Version{}
 	hidden := map[string]map[int]string{}
 	opened := map[string]Version{}
+	grants := map[string][]grant{}
 	err = refs.ForEach(func(ref *plumbing.Reference) error {
 		path, ok := strings.CutPrefix(ref.Name().String(), "refs/bookshelf/")
 		if !ok {
@@ -219,6 +218,26 @@ func allVersions(r *git.Repository) (map[string][]Version, error) {
 			return nil
 		}
 		stamp, kind, _ := strings.Cut(stamp, "-")
+		if stamp == "add" || kind == "chosen" || strings.HasPrefix(kind, "chosen/") {
+			label, raw, _ := strings.Cut(kind, "/")
+			ids, err := decodeIDs(raw)
+			if err != nil {
+				return err
+			}
+			addition := stamp == "add"
+			if addition {
+				stamp = label
+			}
+			ns, err := strconv.ParseInt(stamp, 10, 64)
+			if err != nil || ns <= 0 {
+				return fs.ErrInvalid
+			}
+			grants[work] = append(grants[work], grant{n, ref.Hash().String(), time.Unix(0, ns).UTC(), ids, addition})
+			if addition {
+				return nil
+			}
+			kind = "chosen"
+		}
 		if stamp == "open" {
 			ns, err := strconv.ParseInt(kind, 10, 64)
 			if err != nil || ns <= 0 || opened[work].Number != 0 {
@@ -229,7 +248,7 @@ func allVersions(r *git.Repository) (map[string][]Version, error) {
 		}
 		ns, err := strconv.ParseInt(stamp, 10, 64)
 		scope := model.Audience(kind)
-		if err != nil || ns <= 0 || (scope != model.OwnerOnly && scope != model.House) {
+		if err != nil || ns <= 0 || (scope != model.OwnerOnly && scope != model.House && scope != model.Chosen) {
 			return fs.ErrInvalid
 		}
 		all[work] = append(all[work], Version{Number: n, Commit: ref.Hash().String(), PublishedAt: time.Unix(0, ns).UTC(), Audience: scope})
@@ -254,7 +273,7 @@ func allVersions(r *git.Repository) (map[string][]Version, error) {
 			}
 			v := &history[i]
 			if v.Number == mark.Number {
-				if v.Commit != mark.Commit || v.Audience != model.OwnerOnly || mark.OpenedAt.Before(v.PublishedAt) || first != 0 {
+				if v.Commit != mark.Commit || v.Audience == model.House || mark.OpenedAt.Before(v.PublishedAt) || first != 0 {
 					return nil, fs.ErrInvalid
 				}
 				v.Audience, first, at = model.House, v.Number, mark.OpenedAt
@@ -267,6 +286,11 @@ func allVersions(r *git.Repository) (map[string][]Version, error) {
 			}
 			v.FirstHouseVersion, v.OpenedAt = first, at
 			history[i].Withdrawn = hidden[work][len(history)] != ""
+		}
+	}
+	for work, events := range grants {
+		if err := applyGrants(all[work], events); err != nil {
+			return nil, err
 		}
 	}
 	for work, markers := range hidden {

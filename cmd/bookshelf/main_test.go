@@ -21,7 +21,7 @@ func TestHealthzReportsAlive(t *testing.T) {
 }
 
 func TestAPIIsClosedWithoutWebAuthentication(t *testing.T) {
-	protect, err := gatedProtection("", "", "", nil)
+	protect, err := gatedProtection("", "", "", nil, "")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -27,19 +27,27 @@ import (
 	"github.com/yuanying/bookshelf/internal/works"
 )
 
-func openWorks(books, root string, idx *catalog.Index, store *reviews.Store, authors audience.Authors, mapping string) (*works.Shelf, error) {
+func validDisplayName(value string) bool {
+	return strings.TrimSpace(value) != "" && utf8.ValidString(value) && !strings.ContainsFunc(value, unicode.IsControl) && !strings.ContainsAny(value, "=\ufffe\uffff")
+}
+
+func openWorks(books, root string, idx *catalog.Index, store *reviews.Store, authors audience.Authors, mapping string, readers map[model.WriterID]string) (*works.Shelf, error) {
 	names := map[model.WriterID]string{}
 	if mapping != "" {
 		ids := slices.Collect(maps.Values(authors))
 		for pair := range strings.SplitSeq(mapping, ",") {
 			id, value, ok := strings.Cut(pair, "=")
 			author := model.WriterID(id)
-			if !ok || !slices.Contains(ids, author) || names[author] != "" || strings.TrimSpace(value) == "" || !utf8.ValidString(value) || strings.ContainsFunc(value, unicode.IsControl) || strings.ContainsAny(value, "=\ufffe\uffff") {
+			if !ok || !slices.Contains(ids, author) || names[author] != "" || !validDisplayName(value) {
 				return nil, errors.New("work names must be unique configured author ID=display name pairs separated by commas")
 			}
 			names[author] = strings.TrimSpace(value)
+			if readers != nil && readers[author] != names[author] {
+				return nil, errors.New("work author and reader names disagree")
+			}
 		}
 	}
+	maps.Copy(names, readers)
 	if root == "" {
 		return nil, nil
 	}
@@ -69,7 +77,9 @@ func openWorks(books, root string, idx *catalog.Index, store *reviews.Store, aut
 			return nil, errors.New("work author cannot end with .git")
 		}
 	}
-	return works.Open(root, idx, store, authors, names), nil
+	shelf := works.Open(root, idx, store, authors, names)
+	idx.Works.Readers = readers
+	return shelf, nil
 }
 
 func registerWorkCatalog(mux *http.ServeMux, shelf *works.Shelf) {

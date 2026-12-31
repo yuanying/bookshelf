@@ -42,7 +42,9 @@ type workSite struct {
 	assertion func(string) string
 }
 
-func startWorkSite(t *testing.T) *workSite {
+func startWorkSite(t *testing.T) *workSite { return workSiteWithReaders(t, false) }
+
+func workSiteWithReaders(t *testing.T, chosen bool) *workSite {
 	t.Helper()
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("requires git client")
@@ -61,11 +63,15 @@ func startWorkSite(t *testing.T) *workSite {
 	t.Cleanup(func() { _ = idx.Close(); _ = store.Close() })
 	key, transport := testGated(t)
 	const sa = "system:serviceaccount:test:"
-	p, err := gatedProtection("github:owner=yuanying", sa+"relay", sa+"a=a,"+sa+"b=b", transport)
+	mapping, names := "", "a=筆名甲"
+	if chosen {
+		mapping = sa + "a=a=筆名甲," + sa + "b=b=乙," + sa + "third=c=丙," + sa + "other=other=丁"
+	}
+	p, err := gatedProtection("github:owner=yuanying", sa+"relay", sa+"a=a,"+sa+"b=b", transport, mapping)
 	if err != nil {
 		t.Fatal(err)
 	}
-	shelf, err := openWorks(books, root, idx, store, p.authors, "a=筆名甲")
+	shelf, err := openWorks(books, root, idx, store, p.authors, names, p.readers)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -411,16 +417,25 @@ func TestResidentsReadPublishedWorksAndRepliesButNotScores(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.request("owner", "POST", path+"/reviews", `{"version":1,"audience":"house","quote":"裏の筋書き","position":"p","body":"感想"}`, 404)
+	var private model.WorkReview
+	response := s.request("owner", "POST", path+"/reviews", `{"version":1,"audience":"house","author_only":true,"body":"赤入れ"}`, 201)
+	if err := json.Unmarshal(response.Body.Bytes(), &private); err != nil {
+		t.Fatal(err)
+	}
+	s.tool("a", "reply_review", fmt.Sprintf(`{"item_id":%q,"review_id":%q,"body":"内密の返事"}`, id, private.ID))
 	s.request("owner", "PUT", path+"/scores/1", `{"score":73}`, 204)
 	s.tool("a", "reply_review", fmt.Sprintf(`{"item_id":%q,"review_id":%q,"body":"ありがとう"}`, id, review.ID))
 	args := fmt.Sprintf(`{"item_id":%q}`, id)
 	check(true)
+	if out := s.tool("a", "list_work_reviews", args); !strings.Contains(out, "赤入れ") || !strings.Contains(out, "内密の返事") {
+		t.Fatal(out)
+	}
 	if out := s.tool("other", "write_review", fmt.Sprintf(`{"item_id":%q,"body":"追記"}`, id)); !strings.Contains(out, `"isError":true`) {
 		t.Fatal(out)
 	}
 	for _, who := range []string{"b", "other"} {
 		out := s.tool(who, "list_work_reviews", args)
-		if !strings.Contains(out, "よかった") || !strings.Contains(out, "ありがとう") || strings.Contains(out, "scores") {
+		if !strings.Contains(out, "よかった") || !strings.Contains(out, "ありがとう") || strings.Contains(out, "scores") || strings.Contains(out, "赤入れ") || strings.Contains(out, "内密の返事") {
 			t.Fatal(out)
 		}
 	}
@@ -496,7 +511,7 @@ func TestWorksCannotWriteThroughASymlinkIntoBooks(t *testing.T) {
 	if err := os.Symlink(books, root); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := openWorks(books, root, nil, nil, nil, ""); err == nil {
+	if _, err := openWorks(books, root, nil, nil, nil, "", nil); err == nil {
 		t.Fatal("allowed works inside books")
 	}
 }

@@ -28,15 +28,21 @@ test("渡し直した後も一行の感想は読んだ版に戻り、点数は�
   await page.evaluate(() => {
     for (const key of Object.keys(localStorage)) if (key.startsWith("bookshelf.draft.")) localStorage.removeItem(key);
   });
+  expect((await page.request.post("/demo/open?chosen")).ok()).toBeTruthy();
+  await page.getByRole("button", { name: "感想を送る" }).click();
+  await expect(page.getByText("あなた・筆名乙・筆名甲が読めます")).toBeVisible();
+  await expect(page.getByLabel("感想の公開範囲")).toHaveValue("all");
   expect((await page.request.post("/demo/open")).ok()).toBeTruthy();
   await page.getByRole("button", { name: "感想を送る" }).click();
   await expect(page.getByRole("alert")).toContainText("公開範囲");
   await expect(page.getByText("家の全員が読めます")).toBeVisible();
   await expect(page.getByLabel("自分の感想")).toHaveValue("波が消すまで。");
+  await page.getByLabel("感想の公開範囲").selectOption("author");
   const posted = page.waitForResponse(r => r.url().endsWith("/reviews") && r.status() === 201);
   await page.getByRole("button", { name: "感想を送る" }).click();
   await expect(page.getByText("波が消すまで。", { exact: true })).toBeVisible();
   const review = await (await posted).json();
+  expect(review.audience).toBe("owner");
   expect((await page.request.post("/demo/reply/" + review.id)).ok()).toBeTruthy();
   expect((await page.request.post("/demo/publish")).ok()).toBeTruthy();
   await page.getByTitle("本の詳細").click();
