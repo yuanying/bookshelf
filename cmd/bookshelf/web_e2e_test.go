@@ -77,7 +77,12 @@ func TestWebE2E(t *testing.T) {
 			}
 			for _, source := range drafts {
 				commit := pushDraft(t, dir, server.URL+"/git/"+author, "X-Demo: seed", source)
-				if _, _, err := shelf.Publish(audience.WithViewer(t.Context(), model.WriterID(author)), testFolder, commit, scope); err != nil {
+				ctx := audience.WithViewer(t.Context(), model.WriterID(author))
+				d, err := shelf.Deliver(ctx, testFolder, commit, scope, nil, "", false)
+				if err == nil && d.Confirm != "" {
+					_, err = shelf.Deliver(ctx, testFolder, commit, scope, nil, d.Confirm, false)
+				}
+				if err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -120,8 +125,8 @@ func TestWebE2E(t *testing.T) {
 			workUpdated(w, err)
 		})
 		mux.HandleFunc("POST /demo/publish", func(w http.ResponseWriter, r *http.Request) {
-			version, _, err := shelf.Publish(audience.WithViewer(r.Context(), "b"), testFolder, revision, "house")
-			respond(w, version.Number, err)
+			d, err := shelf.Deliver(audience.WithViewer(r.Context(), "b"), testFolder, revision, model.House, nil, "", false)
+			respond(w, d.Version.Number, err)
 		})
 	}
 	server := &http.Server{Addr: addr, Handler: mux, ReadHeaderTimeout: 5 * time.Second}

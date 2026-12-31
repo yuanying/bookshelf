@@ -18,10 +18,10 @@ func TestDailyRestoreBranchAndWithdrawnEditionOffBranch(t *testing.T) {
 	first := c.git("rev-parse", "HEAD")
 	id := c.commit([]byte("edition"))
 	c.git("push", c.remote, "main")
-	if _, err := c.store.Publish("alice", "story", id, "owner", func(fs.FS) error { return nil }); err != nil {
+	if _, err := c.store.Deliver("alice", "story", id, "owner", workgit.Choice{}, func(fs.FS) error { return nil }); err != nil {
 		t.Fatal(err)
 	}
-	opened, err := c.store.OpenWork("alice", "story")
+	opened, err := c.store.Deliver("alice", "story", "", "house", confirmOwnerEdition(id), nil)
 	if err != nil {
 		t.Fatal(err)
 	}

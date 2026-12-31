@@ -46,6 +46,9 @@ func (c Choice) selectReaders(last Version, scope model.Audience, opening bool) 
 		}
 		slices.Sort(added)
 	}
+	if scope != model.OwnerOnly && c.Check == nil {
+		return nil, fs.ErrInvalid
+	}
 	if c.Check != nil {
 		if err := c.Check(last, added); err != nil {
 			return nil, err

@@ -59,4 +59,4 @@
 ## References
 
 - [従来の公開範囲の判定](https://github.com/yuanying/bookshelf/blob/c440346bcd84e99f628e1df9123ffe8ee6aaad5a/internal/audience/audience.go) の `Policy.Check` と `Policy.canSeeWork`、[競作の候補と確認](https://github.com/yuanying/bookshelf/blob/c440346bcd84e99f628e1df9123ffe8ee6aaad5a/internal/works/contest.go) の `Shelf.Contests` と `Shelf.Share`（2026-12-29 確認）
-- [本棚の認証](../../cmd/bookshelf/gated.go) の `gatedProtection`、[書斎の道具](../../internal/study/works.go) の `publish_work` と `open_work`、[公開の記録](../../internal/workgit/versions.go) の `Store.Publish` と `Store.OpenWork`、[感想の保存](../../internal/reviews/works.go) の `Store.AddWorkReview`（2026-12-30 確認）
+- [本棚の認証](../../cmd/bookshelf/gated.go) の `gatedProtection`、[書斎の道具](../../internal/study/works.go) の `publish_work` と `open_work`、[公開の記録](https://github.com/yuanying/bookshelf/blob/v0.7.0/internal/workgit/versions.go) の `Store.Publish` と `Store.OpenWork`、[感想の保存](../../internal/reviews/works.go) の `Store.AddWorkReview`（2026-12-30 確認）

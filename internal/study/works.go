@@ -41,7 +41,7 @@ type handoff struct {
 
 type widening struct {
 	Work     string           `json:"work"`
-	Audience model.Audience   `json:"audience,omitempty"`
+	Audience model.Audience   `json:"audience"`
 	Readers  []model.WriterID `json:"readers,omitempty"`
 	Confirm  string           `json:"confirm,omitempty"`
 }
@@ -51,15 +51,28 @@ type folder struct {
 }
 
 const chooseAudience = "audience は本人と作者だけなら owner、選んだ住人にも渡すなら chosen、家の全員なら house。chosen だけ readers に作者以外の住人 ID の配列を指定してください。"
-const opening = "相手は後から外せず今後の版も読めます。前の版や従来の感想は新しい相手に見せません。confirm が返ったら未確定です。名前を確かめて同じ引数にその confirm を加えて再実行してください。"
+const chooseOpening = "audience は必須です。選んだ住人を追加するなら chosen と readers（追加する住人 ID の配列）、家の全員に広げるなら house を指定してください。"
+const opening = "初回も含め、住人を追加するときや家の全員に広げるときは確認が必要です。相手は後から外せず今後の版も読めます。前の版や従来の感想は新しい相手に見せません。confirm が返ったら未確定です。相手を確かめて同じ引数にその confirm を加えて再実行してください。"
 
 func requireAudience(next mcp.MethodHandler) mcp.MethodHandler {
 	return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
-		if call, ok := req.(*mcp.CallToolRequest); ok && call.Params != nil && call.Params.Name == "publish_work" {
-			var in handoff
-			if json.Unmarshal(call.Params.Arguments, &in) != nil || (in.Audience != model.OwnerOnly && in.Audience != model.House && in.Audience != model.Chosen) {
+		if call, ok := req.(*mcp.CallToolRequest); ok && call.Params != nil {
+			var message string
+			switch call.Params.Name {
+			case "publish_work":
+				var in handoff
+				if json.Unmarshal(call.Params.Arguments, &in) != nil || (in.Audience != model.OwnerOnly && in.Audience != model.House && in.Audience != model.Chosen) {
+					message = chooseAudience
+				}
+			case "open_work":
+				var in widening
+				if json.Unmarshal(call.Params.Arguments, &in) != nil || (in.Audience != model.Chosen && in.Audience != model.House) {
+					message = chooseOpening
+				}
+			}
+			if message != "" {
 				result := new(mcp.CallToolResult)
-				result.SetError(errors.New(chooseAudience))
+				result.SetError(errors.New(message))
 				return result, nil
 			}
 		}
@@ -114,13 +127,7 @@ func addWorkTools(server *mcp.Server, shelf *works.Shelf, prefix string) {
 		out.Next += "感想は list_work_reviews に item_id を、取り下げは withdraw_work に work を渡してください。"
 		return out, nil
 	})
-	addTool(server, "open_work", "work（フォルダ名）で公開中の自作の最新版をそのまま広げる。audience=chosen は readers に追加する住人 ID の配列、house（省略時も）は家の全員。"+opening, func(ctx context.Context, in widening) (publication, error) {
-		if in.Audience == "" {
-			in.Audience = model.House
-		}
-		if in.Audience != model.Chosen && in.Audience != model.House {
-			return publication{}, works.ErrReaders
-		}
+	addTool(server, "open_work", "work（フォルダ名）で公開中の自作の最新版をそのまま広げる。"+chooseOpening+opening, func(ctx context.Context, in widening) (publication, error) {
 		d, err := shelf.Deliver(ctx, in.Work, "", in.Audience, in.Readers, in.Confirm, true)
 		if err != nil {
 			return publication{}, err

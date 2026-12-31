@@ -379,16 +379,6 @@ func (s *Shelf) change(ctx context.Context, update func(string) error) error {
 	return err
 }
 
-func (s *Shelf) Publish(ctx context.Context, folder, commit string, scope model.Audience) (workgit.Version, []string, error) {
-	out, err := s.Deliver(ctx, folder, commit, scope, nil, "", false)
-	return out.Version, out.Issues, err
-}
-
-func (s *Shelf) OpenWork(ctx context.Context, folder string) (workgit.Version, error) {
-	out, err := s.Deliver(ctx, folder, "", model.House, nil, "", true)
-	return out.Version, err
-}
-
 func (s *Shelf) SetWithdrawn(ctx context.Context, folder string, withdraw bool) error {
 	return s.change(ctx, func(author string) error {
 		if withdraw {

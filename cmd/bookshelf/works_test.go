@@ -152,7 +152,8 @@ func (s *workSite) tool(author, name, args string) string {
 
 func (s *workSite) publish(author, commit string) {
 	s.t.Helper()
-	out := s.tool(author, "publish_work", fmt.Sprintf(`{"work":%q,"commit":%q,"audience":"house"}`, testFolder, commit))
+	args := fmt.Sprintf(`{"work":%q,"commit":%q,"audience":"house"}`, testFolder, commit)
+	out := s.tool(author, "publish_work", s.confirm(author, "publish_work", args, "家の全員"))
 	if !strings.Contains(out, `"version":`) {
 		s.t.Fatal(out)
 	}
@@ -234,7 +235,9 @@ func TestOnlyDeliveredVersionsReachTheShelf(t *testing.T) {
 	if !strings.Contains(txt, "白波") || !strings.Contains(txt, path+"/images/1") || strings.Contains(txt, "筋書き") {
 		t.Fatal(txt)
 	}
-	s.publish("a", second)
+	if out := s.tool("a", "publish_work", fmt.Sprintf(`{"work":%q,"commit":%q,"audience":"house"}`, testFolder, second)); !strings.Contains(out, `"version":2`) {
+		t.Fatal(out)
+	}
 	versions := "/api/works/" + url.PathEscape(id) + "/versions"
 	out := s.request("owner", "GET", versions, "", 200).Body.String()
 	if strings.Count(out, `"published_at":`) != 2 || strings.Contains(out, commit) || strings.Contains(out, second) {
@@ -274,7 +277,10 @@ func TestPublicationReportsSourceLinesBeforeChangingVisibility(t *testing.T) {
 	}
 	s.request("owner", "GET", "/files/items/works:a:"+url.PathEscape(testFolder)+".epub", "", 404)
 	good := s.push("a", dir, firstDraft+"\n**字**")
-	out = s.tool("a", "publish_work", fmt.Sprintf(`{"work":%q,"commit":%q,"audience":"house"}`, testFolder, good))
+	args := fmt.Sprintf(`{"work":%q,"commit":%q,"audience":"house"}`, testFolder, good)
+	confirmed := s.confirm("a", "publish_work", args, "家の全員")
+	s.request("owner", "GET", "/files/items/works:a:"+url.PathEscape(testFolder)+".epub", "", 404)
+	out = s.tool("a", "publish_work", confirmed)
 	if !strings.Contains(out, "本文.md:11") || !strings.Contains(out, `"version":1`) {
 		t.Fatal(out)
 	}
@@ -303,6 +309,7 @@ func TestOpeningOnlyExposesLatestEditionAndSubsequentFeedback(t *testing.T) {
 	if out := publish(second, "owner"); !strings.Contains(out, `"version":2`) {
 		t.Fatal(out)
 	}
+	s.confirm("a", "publish_work", fmt.Sprintf(`{"work":%q,"commit":%q,"audience":"house"}`, testFolder, second), "家の全員")
 	for _, who := range []string{"b", "other"} {
 		s.request(who, "GET", file+".epub", "", 404)
 		if out := s.tool(who, "search", `{"collection":"works"}`); strings.Contains(out, "波紋") {
@@ -314,8 +321,14 @@ func TestOpeningOnlyExposesLatestEditionAndSubsequentFeedback(t *testing.T) {
 	if err := json.Unmarshal(res.Body.Bytes(), &old); err != nil {
 		t.Fatal(err)
 	}
-	for range 2 {
-		if out := s.tool("a", "open_work", work); !strings.Contains(out, `"version":2`) {
+	if out := s.tool("a", "open_work", work); !strings.Contains(out, `"isError":true`) || !strings.Contains(out, "chosen") || !strings.Contains(out, "house") {
+		t.Fatal(out)
+	}
+	house := fmt.Sprintf(`{"work":%q,"audience":"house"}`, testFolder)
+	confirmed := s.confirm("a", "open_work", house, "家の全員")
+	s.request("other", "GET", file+".epub", "", 404)
+	for _, args := range []string{confirmed, house} {
+		if out := s.tool("a", "open_work", args); !strings.Contains(out, `"version":2`) {
 			t.Fatal(out)
 		}
 	}
@@ -458,7 +471,8 @@ func TestOneUnreadableWorkDoesNotHideAnotherHandoff(t *testing.T) {
 	}
 	commit := s.push("a", dir, firstDraft)
 	s.publish("a", commit)
-	out := s.tool("a", "publish_work", fmt.Sprintf(`{"work":"other","commit":%q,"audience":"house"}`, commit))
+	args := fmt.Sprintf(`{"work":"other","commit":%q,"audience":"house"}`, commit)
+	out := s.tool("a", "publish_work", s.confirm("a", "publish_work", args, "家の全員"))
 	if !strings.Contains(out, `"version":1`) {
 		t.Fatal(out)
 	}
