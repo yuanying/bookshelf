@@ -26,6 +26,22 @@ func TestChoosingReadersWithoutDirectoryExplainsMissingSetting(t *testing.T) {
 	}
 }
 
+func (s *workSite) confirm(author, tool, args, name string) string {
+	s.t.Helper()
+	out := s.tool(author, tool, args)
+	var resp struct {
+		Result struct {
+			Data struct {
+				Confirm string `json:"confirm"`
+			} `json:"structuredContent"`
+		}
+	}
+	if json.Unmarshal([]byte(out), &resp) != nil || resp.Result.Data.Confirm == "" || !strings.Contains(out, name) || !strings.Contains(out, "外せません") || !strings.Contains(out, "今後の版も読めます") {
+		s.t.Fatal(out)
+	}
+	return strings.TrimSuffix(args, "}") + fmt.Sprintf(`,"confirm":%q}`, resp.Result.Data.Confirm)
+}
+
 func TestChosenReadersStartAtTheirOwnEditionAndNeverInheritEarlierFeedback(t *testing.T) {
 	s := workSiteWithReaders(t, true)
 	dir := t.TempDir()
@@ -38,21 +54,7 @@ func TestChosenReadersStartAtTheirOwnEditionAndNeverInheritEarlierFeedback(t *te
 	publish := func(commit, readers string) string {
 		return fmt.Sprintf(`{"work":%q,"commit":%q,"audience":"chosen","readers":%s}`, testFolder, commit, readers)
 	}
-	confirm := func(tool, args, name string) string {
-		t.Helper()
-		out := s.tool("a", tool, args)
-		var resp struct {
-			Result struct {
-				Data struct {
-					Confirm string `json:"confirm"`
-				} `json:"structuredContent"`
-			}
-		}
-		if json.Unmarshal([]byte(out), &resp) != nil || resp.Result.Data.Confirm == "" || !strings.Contains(out, name) || !strings.Contains(out, "外せません") {
-			t.Fatal(out)
-		}
-		return strings.TrimSuffix(args, "}") + fmt.Sprintf(`,"confirm":%q}`, resp.Result.Data.Confirm)
-	}
+	confirm := func(tool, args, name string) string { return s.confirm("a", tool, args, name) }
 	for _, bad := range []string{`[]`, `["unknown"]`, `["a"]`, `["b","b"]`} {
 		if out := s.tool("a", "publish_work", publish(first, bad)); !strings.Contains(out, `"isError":true`) {
 			t.Fatal(out)
@@ -140,7 +142,7 @@ func TestChosenReadersStartAtTheirOwnEditionAndNeverInheritEarlierFeedback(t *te
 	s.tool("a", "republish_work", work)
 	s.request("third", "GET", file+".txt?version=1", "", 404)
 	s.request("third", "GET", file+".txt?version=2", "", 200)
-	s.tool("a", "open_work", confirm("open_work", work, "家の全員"))
+	s.tool("a", "open_work", confirm("open_work", fmt.Sprintf(`{"work":%q,"audience":"house"}`, testFolder), "家の全員"))
 	s.request("unknown", "GET", file+".txt", "", 200)
 	s.request("unknown", "GET", file+".txt?version=2", "", 404)
 	if out := s.tool("c", "list_work_reviews", item); !strings.Contains(out, "後の感想") || strings.Contains(out, "先の修正") {

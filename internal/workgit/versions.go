@@ -46,17 +46,6 @@ func marker(work string, n int) plumbing.ReferenceName {
 
 var ErrNarrow = errors.New("読める人は外せません。狭い範囲には戻せません")
 
-func (s *Store) Publish(author, work, commit string, scope model.Audience, validate func(fs.FS) error) (Version, error) {
-	if validate == nil {
-		return Version{}, fs.ErrInvalid
-	}
-	return s.Deliver(author, work, commit, scope, Choice{}, validate)
-}
-
-func (s *Store) OpenWork(author, work string) (Version, error) {
-	return s.Deliver(author, work, "", model.House, Choice{}, nil)
-}
-
 // Deliver validates the manuscript and confirms the exact current grant history
 // under the same author lock as the single ref write. A nil validator means
 // widening the latest edition, not publishing a new commit.

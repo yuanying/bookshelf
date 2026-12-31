@@ -14,6 +14,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/yuanying/bookshelf/internal/model"
 	"github.com/yuanying/bookshelf/internal/workgit"
 )
 
@@ -180,7 +181,7 @@ func TestPublishedCommitSurvivesForceDeleteAndPrune(t *testing.T) {
 		}
 		return nil
 	}
-	if _, err := c.store.Publish("alice", "story", second, "owner", check); err != nil {
+	if _, err := c.store.Deliver("alice", "story", second, "owner", workgit.Choice{}, check); err != nil {
 		t.Fatal(err)
 	}
 	c.git("push", "--force", c.remote, first+":main")
@@ -207,13 +208,13 @@ func TestFullRepositoryRefusesNewEditionsButAllowsWithdrawal(t *testing.T) {
 	c := setup(t, workgit.Limits{})
 	id := c.git("rev-parse", "HEAD")
 	ok := func(fs.FS) error { return nil }
-	if _, err := c.store.Publish("alice", "story", id, "owner", ok); err != nil {
+	if _, err := c.store.Deliver("alice", "story", id, "owner", workgit.Choice{}, ok); err != nil {
 		t.Fatal(err)
 	}
 	next := c.commit([]byte("next edition"))
 	c.git("push", c.remote, "main")
 	full := workgit.New(filepath.Dir(c.bare), workgit.Limits{Repository: 1})
-	if _, err := full.Publish("alice", "story", next, "owner", ok); err == nil {
+	if _, err := full.Deliver("alice", "story", next, "owner", workgit.Choice{}, ok); err == nil {
 		t.Fatal("published over quota")
 	}
 	if err := full.Withdraw("alice", "story"); err != nil {
@@ -226,7 +227,7 @@ func TestRetryingPublishedCommitKeepsEditionUnlessWithdrawn(t *testing.T) {
 	id := c.git("rev-parse", "HEAD")
 	publish := func() workgit.Version {
 		t.Helper()
-		v, err := c.store.Publish("alice", "story", id, "owner", func(fs.FS) error { return nil })
+		v, err := c.store.Deliver("alice", "story", id, "owner", workgit.Choice{}, func(fs.FS) error { return nil })
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -244,16 +245,28 @@ func TestRetryingPublishedCommitKeepsEditionUnlessWithdrawn(t *testing.T) {
 	}
 }
 
+func confirmOwnerEdition(commit string) workgit.Choice {
+	return workgit.Choice{Check: func(last workgit.Version, _ []model.WriterID) error {
+		if last.Commit != commit || last.Audience != model.OwnerOnly {
+			return errors.New("unexpected edition or audience")
+		}
+		return nil
+	}}
+}
+
 func TestPublishingANewHouseEditionKeepsEarlierHandoffsPrivate(t *testing.T) {
 	c := setup(t, workgit.Limits{})
 	first := c.git("rev-parse", "HEAD")
 	second := c.commit([]byte("second"))
 	c.git("push", c.remote, "main")
 	ok := func(fs.FS) error { return nil }
-	if _, err := c.store.Publish("alice", "story", first, "owner", ok); err != nil {
+	if _, err := c.store.Deliver("alice", "story", first, "owner", workgit.Choice{}, ok); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := c.store.Publish("alice", "story", second, "house", ok); err != nil {
+	if _, err := c.store.Deliver("alice", "story", second, "house", workgit.Choice{}, ok); err == nil {
+		t.Fatal("published to the house without a confirmation check")
+	}
+	if _, err := c.store.Deliver("alice", "story", second, "house", confirmOwnerEdition(first), ok); err != nil {
 		t.Fatal(err)
 	}
 	history, err := c.store.Versions("alice", "story")
@@ -268,13 +281,13 @@ func TestOnlyValidatedVersionsAreRecordedAndWithdrawalIsReversible(t *testing.T)
 	b := c.commit([]byte("second"))
 	c.git("push", c.remote, "main")
 	ok := func(fs.FS) error { return nil }
-	if _, err := c.store.Publish("alice", "story", a, "owner", ok); err != nil {
+	if _, err := c.store.Deliver("alice", "story", a, "owner", workgit.Choice{}, ok); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := c.store.Publish("alice", "story", b, "owner", func(fs.FS) error { return errors.New("bad image") }); err == nil {
+	if _, err := c.store.Deliver("alice", "story", b, "owner", workgit.Choice{}, func(fs.FS) error { return errors.New("bad image") }); err == nil {
 		t.Fatal("invalid version accepted")
 	}
-	if _, err := c.store.Publish("alice", "story", b, "owner", ok); err != nil {
+	if _, err := c.store.Deliver("alice", "story", b, "owner", workgit.Choice{}, ok); err != nil {
 		t.Fatal(err)
 	}
 	if err := c.store.Withdraw("alice", "story"); err != nil {
@@ -307,7 +320,7 @@ func TestAllVersionsIncludesEveryPublishedWorkAndItsWithdrawalState(t *testing.T
 	second := c.commit([]byte("second"))
 	c.git("push", c.remote, "main")
 	for _, item := range [][2]string{{"story", first}, {"story", second}, {other, second}} {
-		if _, err := c.store.Publish("alice", item[0], item[1], "owner", func(fs.FS) error { return nil }); err != nil {
+		if _, err := c.store.Deliver("alice", item[0], item[1], "owner", workgit.Choice{}, func(fs.FS) error { return nil }); err != nil {
 			t.Fatal(err)
 		}
 	}

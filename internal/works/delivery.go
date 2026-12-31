@@ -51,7 +51,8 @@ func (s *Shelf) Deliver(ctx context.Context, folder, commit string, scope model.
 		}
 	}
 	choice := workgit.Choice{IDs: ids, Check: func(last workgit.Version, added []model.WriterID) error {
-		if len(added) == 0 && (last.Audience != model.Chosen || scope != model.House) {
+		opensHouse := scope == model.House && last.Audience != model.House
+		if len(added) == 0 && !opensHouse {
 			if confirm != "" {
 				return ErrStale
 			}
@@ -64,7 +65,7 @@ func (s *Shelf) Deliver(ctx context.Context, folder, commit string, scope model.
 		if scope == model.House {
 			labels = []string{"家の全員"}
 		}
-		out.Prompt = strings.Join(labels, "・") + " に広げます。後から外せません。今後の版も読めます。まだ変更していません。確認後、同じ引数に返された confirm を加えてください。"
+		out.Prompt = strings.Join(labels, "・") + "に広げます。後から外せません。今後の版も読めます。まだ変更していません。確認後、同じ引数に返された confirm を加えてください。"
 		mac := hmac.New(sha256.New, confirmationKey)
 		if err := json.NewEncoder(mac).Encode([]any{author, folder, commit, scope, opening, ids, labels, last, last.Readers}); err != nil {
 			return err
