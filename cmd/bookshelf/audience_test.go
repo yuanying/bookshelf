@@ -129,7 +129,7 @@ func TestGatedWorkReaders(t *testing.T) {
 	visibleWorks(idx)
 	key, transport := testGated(t)
 	const sa = "system:serviceaccount:test:"
-	protect, err := gatedProtection("github:yuanying=yuanying", sa+"relay", sa+"a=a,"+sa+"b=b", transport)
+	protect, err := gatedProtection("github:yuanying=yuanying", sa+"relay", sa+"a=a,"+sa+"b=b", transport, "")
 	if err != nil {
 		t.Fatal(err)
 	}

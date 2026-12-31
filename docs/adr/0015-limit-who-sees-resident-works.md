@@ -11,6 +11,8 @@
 
 ## Decision
 
+> 個別の読者への公開は ADR-0019 の Decision 項 1（見せる相手）と項 2（身元と確認）に従う。
+
 > ADR-0018 の Decision 項 1（見せる相手）と項 2（身元と失敗時の扱い）が、以下の項 1・2、項 3 の表、項 4 の版番号からの推測、項 5 の対応のない住人の扱い、項 6 の競作の相手の扱いを置き換える。以下は決定当時の記録。
 
 1. **見せる相手。** 公開中の作品を見られるのは、本人とその作者だけとする。渡していない原稿と取り下げた作品は作者だけが見られる。例外は、本人が互いに見せる操作をした競作の相手だけとする。中継や gated に認証されていても、本棚が相手を確かめられなければ何も見せない。
@@ -50,6 +52,7 @@
 
 ## Related ADRs
 
+- Related: [ADR-0019 作者が作品ごとに読者を増やし、本人が感想ごとに相手を選ぶ](0019-choose-work-readers.md)
 - Superseded in part by: [ADR-0018 作者が作品を渡す相手を選び、家の全員に広げられるようにする](0018-open-published-works-to-residents.md)
 - Supersedes in part: [ADR-0010 住人に原本と EPUB のダウンロード URL を渡す](0010-download-books-by-url.md) の Decision 項 3（アクセスの制限）
 - Supersedes in part: [ADR-0004 感想を本棚の中で書き手ごとに保存する](0004-keep-reviews-in-bookshelf.md) の Decision 項 2（身元と公開範囲）

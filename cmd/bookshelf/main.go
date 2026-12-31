@@ -33,6 +33,7 @@ func main() {
 	backupDir := flag.String("backup", os.Getenv("BOOKSHELF_BACKUP"), "daily backup directory outside the books root (disabled if empty)")
 	workDir := flag.String("works", os.Getenv("BOOKSHELF_WORKS"), "existing writable repository directory outside the books root (disabled if empty)")
 	names := flag.String("work-names", os.Getenv("BOOKSHELF_WORK_NAMES"), "comma-separated work author ID=display name mappings")
+	readers := flag.String("work-readers", os.Getenv("BOOKSHELF_WORK_READERS"), "comma-separated gated ServiceAccount=resident=display name mappings including authors")
 	authors := flag.String("work-authors", os.Getenv("BOOKSHELF_WORK_AUTHORS"), "comma-separated gated ServiceAccount=work author mappings")
 	writers := flag.String("gated-writers", os.Getenv("BOOKSHELF_GATED_WRITERS"), "comma-separated gated subject=writer mappings")
 	mcpSubject := flag.String("mcp-subject", os.Getenv("BOOKSHELF_MCP_SUBJECT"), "allowed relay ServiceAccount username (MCP disabled if empty)")
@@ -52,7 +53,7 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	protect, err := gatedProtection(*writers, *mcpSubject, *authors, nil)
+	protect, err := gatedProtection(*writers, *mcpSubject, *authors, nil, *readers)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -60,7 +61,7 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	shelf, err := openWorks(*books, *workDir, idx, store, protect.authors, *names)
+	shelf, err := openWorks(*books, *workDir, idx, store, protect.authors, *names, protect.readers)
 	if err != nil {
 		log.Fatal(err)
 	}

@@ -71,7 +71,7 @@ func Open(root string, idx *catalog.Index, store *reviews.Store, authors audienc
 	for _, id := range authors {
 		s.authors[id] = new(repository)
 	}
-	idx.Works = audience.Policy{Authors: authors, Lookup: s.lookup}
+	idx.Works = audience.Policy{Names: s.names, Authors: authors, Lookup: s.lookup}
 	store.CheckVersion = s.checkVersion
 	store.LockPublication = func(author model.WriterID) func() {
 		repo := s.authors[author]
@@ -119,7 +119,7 @@ func (s *Shelf) lookup(_ context.Context, id model.ItemID) (audience.Work, error
 		state = audience.Withdrawn
 	}
 	v := e.latest()
-	return audience.Work{Author: author, State: state, Latest: v.Number, FirstHouseVersion: v.FirstHouseVersion, OpenedAt: v.OpenedAt}, nil
+	return audience.Work{Author: author, State: state, Latest: v.Number, Readers: v.Readers, FirstHouseVersion: v.FirstHouseVersion, OpenedAt: v.OpenedAt}, nil
 }
 
 func (s *Shelf) Scan() {
@@ -325,6 +325,7 @@ func Issues(result manuscript.Result) []string {
 }
 
 type Work struct {
+	Readers           []model.Reader    `json:"readers,omitempty"`
 	Audience          model.Audience    `json:"audience"`
 	FirstHouseVersion int               `json:"first_house_version,omitempty"`
 	ID                model.ItemID      `json:"item_id"`
@@ -350,7 +351,7 @@ func (s *Shelf) List(ctx context.Context) ([]Work, error) {
 		e := snap.works[name]
 		v := e.latest()
 		out = append(out, Work{
-			ID: e.item.ID, Folder: name, Title: e.item.Title,
+			Readers: s.index.Works.Recipients(ctx, audience.Work{Author: author, Readers: v.Readers}, nil), ID: e.item.ID, Folder: name, Title: e.item.Title,
 			Audience: v.Audience, FirstHouseVersion: v.FirstHouseVersion,
 			Withdrawn: v.Withdrawn, Hidden: e.hidden, Versions: slices.Clone(e.versions),
 		})
@@ -379,45 +380,13 @@ func (s *Shelf) change(ctx context.Context, update func(string) error) error {
 }
 
 func (s *Shelf) Publish(ctx context.Context, folder, commit string, scope model.Audience) (workgit.Version, []string, error) {
-	var version workgit.Version
-	var issues []string
-	err := s.change(ctx, func(author string) error {
-		var err error
-		// Acquire before entering git, never inside its locked callback.
-		if err := s.acquire(ctx); err != nil {
-			return err
-		}
-		defer s.release()
-		version, err = s.Git.Publish(author, folder, commit, scope, func(files fs.FS) error {
-			result, err := manuscript.Render(files, manuscript.Info{Author: s.name(model.WriterID(author)), Published: time.Now()})
-			if err != nil {
-				return err
-			}
-			issues = Issues(result)
-			if !result.Publishable() {
-				return ErrInvalid
-			}
-			return nil
-		})
-		if err != nil && !errors.Is(err, ErrInvalid) && !errors.Is(err, workgit.ErrNarrow) {
-			return ErrSource
-		}
-		return err
-	})
-	return version, issues, err
+	out, err := s.Deliver(ctx, folder, commit, scope, nil, "", false)
+	return out.Version, out.Issues, err
 }
 
 func (s *Shelf) OpenWork(ctx context.Context, folder string) (workgit.Version, error) {
-	var v workgit.Version
-	err := s.change(ctx, func(author string) error {
-		if _, _, _, err := s.find(ID(model.WriterID(author), folder)); err != nil {
-			return err
-		}
-		var err error
-		v, err = s.Git.OpenWork(author, folder)
-		return err
-	})
-	return v, err
+	out, err := s.Deliver(ctx, folder, "", model.House, nil, "", true)
+	return out.Version, err
 }
 
 func (s *Shelf) SetWithdrawn(ctx context.Context, folder string, withdraw bool) error {

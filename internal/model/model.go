@@ -45,12 +45,21 @@ type Part struct {
 	EPUBHref string `json:"epub_href,omitempty"`
 }
 
+// Reader identifies an individual recipient to the owner and author only.
+type Reader struct {
+	ID           WriterID  `json:"id"`
+	Name         string    `json:"name"`
+	FirstVersion int       `json:"first_version"`
+	Since        time.Time `json:"-"`
+}
+
 // Audience is the author's choice of readers in addition to the author.
 type Audience string
 
 const (
 	OwnerOnly Audience = "owner"
 	House     Audience = "house"
+	Chosen    Audience = "chosen"
 )
 
 // WorkInfo describes the latest handoff. Draft commits never enter the catalog.
@@ -83,6 +92,7 @@ type Item struct {
 
 // WorkReview keeps the original quote and version even when the body changes.
 type WorkReview struct {
+	Readers        []Reader  `json:"readers,omitempty"`
 	Audience       Audience  `json:"audience"`
 	ID             string    `json:"id"`
 	ItemID         ItemID    `json:"item_id"`

@@ -24,7 +24,7 @@
 ### 本 ADR で決定しないこと
 
 - 受け付ける記法の一覧、画像の種類と上限、原稿の欄は README の「ダウンロード」に実装時に記す。
-- 見せる相手は ADR-0018 の Decision 項 1（見せる相手）、判定は ADR-0015 の Decision 項 3（一か所の判定）で扱う。
+- 見せる相手は ADR-0019 の Decision 項 1（見せる相手）、判定は ADR-0015 の Decision 項 3（一か所の判定）で扱う。
 - 挿絵の番号と平文の形は ADR-0007 の Decision 項 2（連結できる平文）と項 3（挿絵の位置と取得先）に従う。
 
 ## Consequences
@@ -42,6 +42,7 @@
 
 ## Related ADRs
 
+- Related: [ADR-0019 作者が作品ごとに読者を増やし、本人が感想ごとに相手を選ぶ](0019-choose-work-readers.md)
 - Related: [ADR-0018 作者が作品を渡す相手を選び、家の全員に広げられるようにする](0018-open-published-works-to-residents.md)
 - Related: [ADR-0007 MCP は本文を連結できる平文で返す](0007-return-paged-plain-text.md)
 - Related: [ADR-0008 選んだ yukkuri の SS を縦書き EPUB にまとめる](0008-bundle-yukkuri-epub.md)

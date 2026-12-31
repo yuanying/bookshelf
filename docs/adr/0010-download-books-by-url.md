@@ -13,7 +13,7 @@
 
 1. **書斎に渡す情報。** `search` と `get_item` は相対パスの代わりに形式と絶対 URL を返す。yukkuri では一話の EPUB を示す。`bundle_url` は yukkuri の検索条件と順位範囲を検証し、まとめ EPUB の URL だけを返す。MCP には本のバイト列も認証情報も含めない。
 2. **取得先。** 本人と住人は同じ `/files/` から原本、一話の EPUB、まとめ EPUB を取得する。旧 Web API のダウンロード先は残さない。EPUB の生成とまとめる話の選択は取得時に行う。
-3. **アクセスの制限。** `/files/` へのアクセスを許す主体は gated の NetworkRoleBinding だけで決める。住人にはファイルの取得だけを許し、中継には許さない。本棚は `Gated-Assertion` の署名、発行者、対象ホスト、有効期間と主体の存在を確認できなければ拒否する。住人の作品では ADR-0018 の Decision 項 2（身元と失敗時の扱い）に従う。ほかの本では主体を書き手の対応表とは照合しない。`/api/` は書き手、`/mcp` は中継に限る。
+3. **アクセスの制限。** `/files/` へのアクセスを許す主体は gated の NetworkRoleBinding だけで決める。住人にはファイルの取得だけを許し、中継には許さない。本棚は `Gated-Assertion` の署名、発行者、対象ホスト、有効期間と主体の存在を確認できなければ拒否する。住人の作品では ADR-0019 の Decision 項 2（身元と確認）に従う。ほかの本では主体を書き手の対応表とは照合しない。`/api/` は書き手、`/mcp` は中継に限る。
 4. **公開 URL。** 認証情報の送信先を要求のホスト名から推測せず、設定した HTTPS の公開先だけを使う。未設定でも検索と Web を使えるようにする。その場合、MCP は URL を省略し、`bundle_url` は設定不足を返す。不正な公開先を設定した場合は起動しない。
 
 ### 本 ADR で決定しないこと
@@ -27,6 +27,7 @@
 
 ## Related ADRs
 
+- Related: [ADR-0019 作者が作品ごとに読者を増やし、本人が感想ごとに相手を選ぶ](0019-choose-work-readers.md)
 - Related: [ADR-0018 作者が作品を渡す相手を選び、家の全員に広げられるようにする](0018-open-published-works-to-residents.md)
 - Superseded in part by: [ADR-0015 住人の作品を見せる相手を一か所で判定する](0015-limit-who-sees-resident-works.md)
 - Related: [ADR-0016 住人の原稿を縦書き EPUB に変換し、覚え書きを読む順から外す](0016-render-resident-works.md)

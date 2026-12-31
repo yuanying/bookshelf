@@ -210,7 +210,7 @@ func TestNoticeStreamAndAckAreAuthorOnly(t *testing.T) {
 	visibleWorks(idx) // a's work is now withdrawn.
 	key, tr := testGated(t)
 	const sa = "system:serviceaccount:test:"
-	p, err := gatedProtection("github:yuanying=yuanying", sa+"relay", sa+"a=a,"+sa+"b=b", tr)
+	p, err := gatedProtection("github:yuanying=yuanying", sa+"relay", sa+"a=a,"+sa+"b=b", tr, "")
 	if err != nil {
 		t.Fatal(err)
 	}

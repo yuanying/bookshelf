@@ -29,7 +29,7 @@
 
 ### 本 ADR で決定しないこと
 
-- 作品とその存在を見せる相手は ADR-0018 の Decision 項 1（見せる相手）で扱う。
+- 作品とその存在を見せる相手は ADR-0019 の Decision 項 1（見せる相手）で扱う。
 - 原稿の記法と作者の確認用の変換は ADR-0016 の Decision 項 1（本文の変換）と項 5（作者の確認）で扱う。
 - フォルダと原稿の欄の形式、大きさの上限、道具の引数は README の「書斎の MCP」と「ダウンロード」に実装時に記す。
 
@@ -53,6 +53,7 @@ NFS が止まると作品を渡せない。別の機械の写しは最大で約�
 
 ## Related ADRs
 
+- Related: [ADR-0019 作者が作品ごとに読者を増やし、本人が感想ごとに相手を選ぶ](0019-choose-work-readers.md)
 - Related: [ADR-0018 作者が作品を渡す相手を選び、家の全員に広げられるようにする](0018-open-published-works-to-residents.md)
 - Supersedes in part: [ADR-0002 出典ごとに取り込んだ本を共通の項目として扱う](0002-model-library-items.md) の Decision 項 1（取り込みの範囲）
 - Supersedes in part: [ADR-0009 小説を本棚のブラウザ画面で読む](0009-read-novels-in-the-browser.md) の Decision 項 1（取り込みの範囲）

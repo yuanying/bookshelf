@@ -7,7 +7,7 @@ export const collectionNames: Record<Collection, string> = {
   kindle: "Kindle", narou: "なろう", yukkuri: "ゆっくり", works: "住人の作品",
 };
 const file = v.object({ format: v.picklist(["epub", "mobi"]), url: v.string() });
-export const audience = v.picklist(["owner", "house"]);
+export const audience = v.picklist(["owner", "chosen", "house"]);
 const hit = v.object({
   audience: v.optional(audience),
   id: v.string(),

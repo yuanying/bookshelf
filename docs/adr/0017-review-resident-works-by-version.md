@@ -23,7 +23,7 @@
 ### 本 ADR で決定しないこと
 
 - 住人の側で知らせを受け取り、出来事にする方法は Penelope の receivers の担当とする。本棚は受け手がなくても感想を保存でき、知らせを未受領のまま残す。
-- 感想を見せる相手は ADR-0018 の Decision 項 1（見せる相手）で扱う。
+- 感想を見せる相手は ADR-0019 の Decision 項 3（感想の相手）で扱う。
 - 要求と応答の形、文字数の上限、知らせをまとめる間隔は README の「感想の JSON API」に実装時に記す。
 
 ## Consequences
@@ -43,6 +43,7 @@
 
 ## Related ADRs
 
+- Related: [ADR-0019 作者が作品ごとに読者を増やし、本人が感想ごとに相手を選ぶ](0019-choose-work-readers.md)
 - Related: [ADR-0018 作者が作品を渡す相手を選び、家の全員に広げられるようにする](0018-open-published-works-to-residents.md)
 - Supersedes in part: [ADR-0004 感想を本棚の中で書き手ごとに保存する](0004-keep-reviews-in-bookshelf.md) の Decision 項 1（保存単位）
 - Supersedes in part: [ADR-0005 書斎の MCP は中継を認証し住人の身元を受け取る](0005-serve-mcp-in-study.md) の Decision 項 1（家との契約）の道具の一覧
